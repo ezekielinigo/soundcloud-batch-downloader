@@ -13,9 +13,9 @@
   });
 
   const linkPatterns = {
-    bandcamp: /https:\/\/[a-z0-9-]+\.bandcamp\.com\/(?:track|album)\/[^/?#\s"'<>()\\]+(?=$|[?#\s"'<>()\[\]{}.,;!])/ig,
-    hypeddit: /https:\/\/hypeddit\.com\/[^/?#\s"'<>()\\]+(?:\/[^/?#\s"'<>()\\]+)?(?=$|[?#\s"'<>()\[\]{}.,;!])/ig,
-    droploud: /https:\/\/droploud\.com\/(?:track|gate)\/[^/?#\s"'<>()\\]+(?=$|[?#\s"'<>()\[\]{}.,;!])/ig,
+    bandcamp: /https?:\/\/[a-z0-9-]+\.bandcamp\.com\/(?:track|album)\/[^/?#\s"'<>()\\]+(?=$|[?#\s"'<>()\[\]{}.,;!])/ig,
+    hypeddit: /https?:\/\/(?:www\.)?hypeddit\.com\/[^/?#\s"'<>()\\]+(?:\/[^/?#\s"'<>()\\]+)?(?=$|[?#\s"'<>()\[\]{}.,;!])/ig,
+    droploud: /https?:\/\/droploud\.com\/(?:track|gate)\/[^/?#\s"'<>()\\]+(?=$|[?#\s"'<>()\[\]{}.,;!])/ig,
     pumpyoursound: /(?:https?:)?\/\/(?:www\.)?pumpyoursound\.com\/[^\s"'<>()]*/ig
   };
 
@@ -23,9 +23,13 @@
     return value.replace(/&amp;/gi, "&").replace(/&#x2F;/gi, "/").replace(/&quot;/gi, '"');
   }
 
+  function secureUrl(url) {
+    return url.replace(/^http:\/\//i, "https://");
+  }
+
   function uniqueLinks(html, pattern) {
     const normalized = html.replace(/\\\//g, "/");
-    return [...new Set((normalized.match(pattern) || []).map(decodeHtml).map((url) => url.replace(/[.,;!?]+$/, "")))];
+    return [...new Set((normalized.match(pattern) || []).map(decodeHtml).map(secureUrl).map((url) => url.replace(/[.,;!?]+$/, "")))];
   }
 
   function linksMatching(html, pattern, validator) {
@@ -38,7 +42,7 @@
     const links = [];
     for (const match of normalized.matchAll(hrefPattern)) {
       const url = decodeHtml(match[2]).trim();
-      if (/^https?:\/\//i.test(url)) links.push(url);
+      if (/^https?:\/\//i.test(url)) links.push(secureUrl(url));
     }
     return [...new Set(links)];
   }
