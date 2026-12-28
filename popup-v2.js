@@ -473,6 +473,10 @@ reportBody.addEventListener("click", async (event) => {
 
 browser.runtime.onMessage.addListener((message) => {
   if (!["bandcampDownloadProgress", "soundcloudDownloadProgress", "hypedditDownloadProgress"].includes(message?.type) || typeof message.runId !== "string") return undefined;
+  if (message.type === "hypedditDownloadProgress" && message.state === "failed" && message.message?.startsWith("Enter your name and email in Hypeddit settings")) {
+    settingsDetails.open = true;
+    showSettingsStatus(message.message, { error: true });
+  }
   downloadRunStates.set(message.runId, { state: message.state, message: message.message || "" });
   applyDownloadRunState(message.runId);
   return undefined;

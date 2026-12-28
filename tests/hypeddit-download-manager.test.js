@@ -43,7 +43,7 @@ function harness({ spotify = false, instagram = false } = {}) {
     scripting: {
       async executeScript(options) {
         if (options.files) return [{ frameId: 0, result: undefined }];
-        return [{ frameId: 0, result: { phase: spotify && !options.args?.[0]?.skipSpotify ? "spotify-verification" : instagram && !options.args?.[0]?.skipInstagram ? "instagram-opening" : "clicked", instagramUrl: "https://www.instagram.com/example/" } }];
+        return [{ frameId: 0, result: { phase: spotify && !options.args?.[0]?.spotifyCompleted ? "spotify-verification" : instagram && !options.args?.[0]?.instagramCompleted ? "instagram-opening" : "clicked", instagramUrl: "https://www.instagram.com/example/" } }];
       }
     }
   };
@@ -67,6 +67,19 @@ test("validates supported Hypeddit URLs", () => {
   assert.equal(manager.isHypedditUrl("http://hypeddit.com/artist/release"), false);
   assert.equal(manager.isHypedditUrl("https://hypeddit.com/a/b/c"), false);
   assert.equal(manager.isHypedditUrl("https://example.com/a/b"), false);
+});
+
+test("marks a same-tab destination finished and keeps the tab open", async () => {
+  const mock = harness();
+  await mock.manager.start({ runId: "link", url: "https://hypeddit.com/a/link" });
+  await flush();
+  await completeRootLoad(mock);
+  const root = mock.created[0];
+  mock.manager.onTabUpdated(root.id, { url: "https://example.test/destination" }, { ...root, url: "https://example.test/destination" });
+  mock.manager.onTabUpdated(root.id, { status: "complete" }, { ...root, url: "https://example.test/destination" });
+  await flush();
+  assert.ok(mock.messages.some((message) => message.state === "finished" && message.message === "https://example.test/destination"));
+  assert.equal(mock.removed.includes(root.id), false);
 });
 
 test("tracks the Hypeddit callback when Spotify popup events lack an opener and URL", async () => {

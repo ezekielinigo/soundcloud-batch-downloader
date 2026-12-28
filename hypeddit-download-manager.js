@@ -118,6 +118,8 @@
     async function invokeRunner(run) {
       if (run.finished || run.executing) return;
       run.executing = true;
+      run.spotifyPopupClosed = false;
+      run.instagramPopupClosed = false;
       try {
         const tab = await browser.tabs.get(run.rootTabId);
         rememberPage(run, tab.url);
@@ -132,15 +134,20 @@
           void fail(run, new Error("Firefox did not create the Hypeddit download in time."));
         }, timeoutMs);
         await sendProgress(run, "processing", "Activating Hypeddit's final Download control…");
+        const stored = await browser.storage.local.get("settings");
+        const settings = stored.settings || {};
         await browser.scripting.executeScript({ target: { tabId: run.rootTabId }, files: ["hypeddit-download-runner.js"] });
         const results = await browser.scripting.executeScript({
           target: { tabId: run.rootTabId },
           func: (options) => globalThis.HypedditDownloadRunner.run(options),
-          args: [{ skipSpotify: run.spotifyPopupClosed, skipInstagram: run.instagramPopupClosed }]
+          args: [{ spotifyCompleted: run.spotifyCompleted, instagramCompleted: run.instagramCompleted, gateName: typeof settings.gateName === "string" ? settings.gateName : "", gateEmail: typeof settings.gateEmail === "string" ? settings.gateEmail : "" }]
         });
         if (run.phase === "downloading" || run.finished) return;
         const mainFrameResult = results.find((entry) => entry.frameId === 0) || results[0];
         if (mainFrameResult?.error) throw new Error(mainFrameResult.error?.message || String(mainFrameResult.error));
+        if (mainFrameResult?.result?.phase === "settings-required") {
+          throw new Error("Enter your name and email in Hypeddit settings, save them, and retry.");
+        }
         if (mainFrameResult?.result?.phase === "instagram-opening") {
           run.phase = "instagram-opening";
           run.instagramUrl = instagramDestination(mainFrameResult.result.instagramUrl);
@@ -162,6 +169,8 @@
         if (mainFrameResult?.result?.phase !== "clicked") {
           throw new Error("Hypeddit automation returned an invalid response.");
         }
+        run.finalClicked = true;
+        if (run.destinationReady) void finishLink(run, run.destinationUrl);
       } catch (error) {
         await fail(run, error);
       } finally {
@@ -213,7 +222,12 @@
         closing: false,
         spotifyPopupIds: new Set(),
         spotifyPopupClosed: false,
+        spotifyCompleted: 0,
         instagramPopupClosed: false,
+        instagramCompleted: 0,
+        finalClicked: false,
+        destinationUrl: "",
+        destinationReady: false,
         instagramUrl: "",
         instagramCandidates: new Set(),
         timeout: null,
@@ -241,6 +255,9 @@
     async function closeInstagramPopup(run, tabId) {
       if (run.instagramPopupClosed || !run.executing && run.phase !== "instagram-opening") return;
       run.instagramPopupClosed = true;
+      run.instagramCompleted += 1;
+      run.instagramUrl = "";
+      run.instagramCandidates.clear();
       try { await browser.tabs.remove(tabId); } catch (_) { /* already closed */ }
       if (run.phase === "instagram-opening" && !run.executing && !run.finished) {
         run.phase = "resuming";
@@ -269,6 +286,14 @@
       const run = runsByTabId.get(tabId);
       if (!run || run.finished) return;
       if (tabId !== run.rootTabId && /^(?:www\.)?instagram\.com$/i.test(hostnameOf(currentUrl))) void closeInstagramPopup(run, tabId);
+      if (tabId === run.rootTabId && run.phase === "waiting-for-download" && changeInfo?.url && /^https?:\/\//i.test(currentUrl) && comparableUrl(currentUrl) !== comparableUrl(run.url)) {
+        run.destinationUrl = currentUrl;
+        run.destinationReady = false;
+      }
+      if (tabId === run.rootTabId && run.phase === "waiting-for-download" && run.destinationUrl && changeInfo?.status === "complete") {
+        run.destinationReady = true;
+        if (run.finalClicked) void finishLink(run, run.destinationUrl);
+      }
       rememberPage(run, currentUrl);
       if (tabId === run.rootTabId && run.phase === "opening" && changeInfo?.status === "complete" && isHypedditUrl(currentUrl)) {
         void invokeRunner(run);
@@ -282,6 +307,7 @@
       run.tabIds.delete(tabId);
       if (!run.closing && run.spotifyPopupIds.delete(tabId)) {
         run.spotifyPopupClosed = true;
+        run.spotifyCompleted += 1;
         if (run.phase === "spotify-verification" && !run.executing) {
           run.phase = "resuming";
           void invokeRunner(run);
@@ -290,6 +316,19 @@
       if (!run.closing && tabId === run.rootTabId && run.phase !== "downloading") {
         void fail(run, new Error("The Hypeddit tab was closed before the download started."));
       }
+    }
+
+    async function finishLink(run, url) {
+      if (run.finished || run.phase !== "waiting-for-download") return;
+      run.finished = true;
+      clearTimer(run);
+      releaseActive(run);
+      runsByRunId.delete(run.runId);
+      runsByTabId.delete(run.rootTabId);
+      run.tabIds.delete(run.rootTabId);
+      await closeOwnedTabs(run);
+      await sendProgress(run, "finished", url);
+      void pump();
     }
 
     async function onDownloadCreated(download) {

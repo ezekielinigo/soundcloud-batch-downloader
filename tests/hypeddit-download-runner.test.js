@@ -6,7 +6,7 @@ const vm = require("node:vm");
 
 const source = fs.readFileSync(path.join(__dirname, "..", "hypeddit-download-runner.js"), "utf8");
 
-function loadRunner({ href = "https://hypeddit.com/artist/track", button = null, immediateTimeout = false, emailForm = null, instagram = null } = {}) {
+function loadRunner({ href = "https://hypeddit.com/artist/track", button = null, immediateTimeout = false, emailForm = null, instagram = null, spotify = [] } = {}) {
   class FakeMutationObserver {
     constructor(callback) { this.callback = callback; }
     observe() {}
@@ -18,6 +18,7 @@ function loadRunner({ href = "https://hypeddit.com/artist/track", button = null,
     location: { href },
     document: {
       documentElement: {},
+      querySelectorAll: (selector) => selector.includes("instagram_status") ? (Array.isArray(instagram) ? instagram : instagram ? [instagram] : []) : spotify,
       querySelector: (selector) => {
         if (selector.includes("gateDownloadButton")) return button;
         if (selector.includes("instagram_status")) return instagram;
@@ -57,6 +58,54 @@ test("opens the Instagram gate before continuing", async () => {
   const runner = loadRunner({ instagram: { getAttribute() { return "https://www.instagram.com/example"; }, click() { clicks += 1; } } });
   assert.equal((await runner.run()).phase, "instagram-opening");
   assert.equal(clicks, 1);
+});
+
+test("selects each Spotify and Instagram control in sequence", async () => {
+  const clicks = [];
+  const spotify = [0, 1].map((i) => ({ click() { clicks.push(`spotify${i}`); } }));
+  const instagram = [0, 1].map((i) => ({ getAttribute() { return `https://www.instagram.com/user${i}`; }, click() { clicks.push(`instagram${i}`); } }));
+  const runner = loadRunner({ spotify, instagram });
+  await runner.run({ spotifyCompleted: 0 });
+  await runner.run({ spotifyCompleted: 1 });
+  await runner.run({ spotifyCompleted: 2, instagramCompleted: 0 });
+  await runner.run({ spotifyCompleted: 2, instagramCompleted: 1 });
+  assert.deepEqual(clicks, ["spotify0", "spotify1", "instagram0", "instagram1"]);
+});
+
+test("does not submit an incomplete email form", async () => {
+  const runner = loadRunner({ emailForm: { submit: { click() { assert.fail("submitted without settings"); } } } });
+  await assert.rejects(runner.run({ gateName: "Test", gateEmail: "test@example.test" }), /form is incomplete/i);
+});
+
+test("submits saved details before clicking the download button", async () => {
+  let downloaded = false;
+  const input = () => ({ value: "", dispatchEvent() {} });
+  const steps = [];
+  const emailForm = { name: input(), email: input(), initial: { click() { steps.push("open"); } }, submit: { click() { steps.push("submit"); } } };
+  const button = { tagName: "A", id: "gateDownloadButton", click() { steps.push("download"); downloaded = true; } };
+  const runner = loadRunner({ emailForm, button });
+  const pending = runner.run({ gateName: "Test", gateEmail: "test@example.test" });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(downloaded, false);
+  await pending;
+  assert.equal(emailForm.name.value, "Test");
+  assert.equal(emailForm.email.value, "test@example.test");
+  assert.deepEqual(steps, ["open", "submit", "download"]);
+  assert.equal(downloaded, true);
+});
+
+test("submits an email-only gate without requiring a name field", async () => {
+  const email = { value: "", dispatchEvent() {} };
+  let submitted = false;
+  let downloaded = false;
+  const runner = loadRunner({
+    emailForm: { email, initial: { click() {} }, submit: { click() { submitted = true; } } },
+    button: { tagName: "A", id: "gateDownloadButton", click() { downloaded = true; } }
+  });
+  await runner.run({ gateEmail: "test@example.test" });
+  assert.equal(email.value, "test@example.test");
+  assert.equal(submitted, true);
+  assert.equal(downloaded, true);
 });
 
 test("clicks the original hidden final button without replacing it", async () => {
