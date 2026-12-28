@@ -6,7 +6,7 @@ const vm = require("node:vm");
 
 const source = fs.readFileSync(path.join(__dirname, "..", "hypeddit-download-runner.js"), "utf8");
 
-function loadRunner({ href = "https://hypeddit.com/artist/track", button = null, immediateTimeout = false } = {}) {
+function loadRunner({ href = "https://hypeddit.com/artist/track", button = null, immediateTimeout = false, emailForm = null, instagram = null } = {}) {
   class FakeMutationObserver {
     constructor(callback) { this.callback = callback; }
     observe() {}
@@ -14,10 +14,19 @@ function loadRunner({ href = "https://hypeddit.com/artist/track", button = null,
   }
   const context = {
     URL,
+    Event,
     location: { href },
     document: {
       documentElement: {},
-      querySelector: () => button
+      querySelector: (selector) => {
+        if (selector.includes("gateDownloadButton")) return button;
+        if (selector.includes("instagram_status")) return instagram;
+        if (selector === "#downloadProcess") return emailForm?.initial || null;
+        if (selector.includes("email_to_downloads_next")) return emailForm?.submit || null;
+        if (selector.includes("email_name")) return emailForm?.name || null;
+        if (selector.includes("email_address")) return emailForm?.email || null;
+        return null;
+      }
     },
     MutationObserver: FakeMutationObserver,
     clearTimeout,
@@ -41,6 +50,13 @@ test("accepts canonical Hypeddit gate URLs and rejects unsafe alternatives", () 
     "https://hypeddit.com/one/two/three",
     "not a url"
   ]) assert.equal(runner.isSupportedPage(url), false, url);
+});
+
+test("opens the Instagram gate before continuing", async () => {
+  let clicks = 0;
+  const runner = loadRunner({ instagram: { getAttribute() { return "https://www.instagram.com/example"; }, click() { clicks += 1; } } });
+  assert.equal((await runner.run()).phase, "instagram-opening");
+  assert.equal(clicks, 1);
 });
 
 test("clicks the original hidden final button without replacing it", async () => {

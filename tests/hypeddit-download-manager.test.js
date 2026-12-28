@@ -7,7 +7,7 @@ const vm = require("node:vm");
 const source = fs.readFileSync(path.join(__dirname, "..", "hypeddit-download-manager.js"), "utf8");
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-function harness() {
+function harness({ spotify = false, instagram = false } = {}) {
   const messages = [];
   const tabs = new Map();
   const created = [];
@@ -16,6 +16,7 @@ function harness() {
   let nextTabId = 1;
 
   const browser = {
+    storage: { local: { async get() { return {}; } } },
     runtime: {
       async sendMessage(message) { messages.push(message); }
     },
@@ -42,7 +43,7 @@ function harness() {
     scripting: {
       async executeScript(options) {
         if (options.files) return [{ frameId: 0, result: undefined }];
-        return [{ frameId: 0, result: { phase: "clicked" } }];
+        return [{ frameId: 0, result: { phase: spotify && !options.args?.[0]?.skipSpotify ? "spotify-verification" : instagram && !options.args?.[0]?.skipInstagram ? "instagram-opening" : "clicked", instagramUrl: "https://www.instagram.com/example/" } }];
       }
     }
   };
@@ -66,6 +67,45 @@ test("validates supported Hypeddit URLs", () => {
   assert.equal(manager.isHypedditUrl("http://hypeddit.com/artist/release"), false);
   assert.equal(manager.isHypedditUrl("https://hypeddit.com/a/b/c"), false);
   assert.equal(manager.isHypedditUrl("https://example.com/a/b"), false);
+});
+
+test("tracks the Hypeddit callback when Spotify popup events lack an opener and URL", async () => {
+  const mock = harness({ spotify: true });
+  await mock.manager.start({ runId: "callback", url: "https://hypeddit.com/a/spotify" });
+  await flush();
+  await completeRootLoad(mock);
+  mock.manager.onSpotifyCallback({ tabId: 99, url: "https://hypeddit.com/spotify_callback?code=example" });
+  mock.manager.onTabRemoved(99);
+  await flush();
+  assert.equal(mock.messages.filter((message) => message.state === "processing").length, 2);
+  await mock.manager.onDownloadCreated({ id: 51, referrer: "https://hypeddit.com/a/spotify", state: "complete" });
+});
+
+test("closes the Instagram child popup and continues the run", async () => {
+  const mock = harness({ instagram: true });
+  await mock.manager.start({ runId: "instagram", url: "https://hypeddit.com/a/instagram" });
+  await flush();
+  await completeRootLoad(mock);
+  const popup = { id: 99, openerTabId: mock.created[0].id, url: "https://www.instagram.com/example/" };
+  mock.tabs.set(popup.id, popup);
+  await mock.manager.onTabCreated(popup);
+  await flush();
+  assert.ok(mock.removed.includes(popup.id));
+  assert.equal(mock.messages.filter((message) => message.state === "processing").length, 3);
+  await mock.manager.onDownloadCreated({ id: 52, referrer: "https://hypeddit.com/a/instagram", state: "complete" });
+});
+
+test("closes a matching Instagram popup with no reported opener", async () => {
+  const mock = harness({ instagram: true });
+  await mock.manager.start({ runId: "instagram-no-opener", url: "https://hypeddit.com/a/instagram" });
+  await flush();
+  await completeRootLoad(mock);
+  const popup = { id: 99, url: "https://www.instagram.com/example/" };
+  mock.tabs.set(popup.id, popup);
+  await mock.manager.onTabCreated(popup);
+  await flush();
+  assert.ok(mock.removed.includes(popup.id));
+  await mock.manager.onDownloadCreated({ id: 53, referrer: "https://hypeddit.com/a/instagram", state: "complete" });
 });
 
 test("queues jobs FIFO and starts the next job when a download is created", async () => {

@@ -284,6 +284,14 @@ function applyDownloadRunState(runId) {
     setPillContent(pill, "fa-solid fa-spinner fa-spin", "Downloading…");
     return;
   }
+  if (detail.state === "spotify-verification") {
+    pill.classList.add("pill--busy");
+    pill.disabled = true;
+    pill.title = detail.message || "Complete Spotify verification in the popup.";
+    pill.setAttribute("aria-label", pill.title);
+    setPillContent(pill, "fa-brands fa-spotify", "Awaiting Spotify");
+    return;
+  }
   if (detail.state === "started" || detail.state === "finished") {
     pill.classList.add("pill--started");
     pill.disabled = true;

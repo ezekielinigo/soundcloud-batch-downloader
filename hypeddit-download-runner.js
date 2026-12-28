@@ -37,8 +37,19 @@
     });
   }
 
-  async function run() {
+  async function run({ skipSpotify = false, skipInstagram = false } = {}) {
     if (!isSupportedPage()) throw new Error("Hypeddit opened an unsupported page.");
+    const spotify = document.querySelector("a#login_to_sp.hype-btn-social.hype-btn-spotify[data-type='spotify']");
+    if (spotify && !skipSpotify) {
+      spotify.click();
+      return { phase: "spotify-verification" };
+    }
+    const instagram = document.querySelector(".ig #instagram_status a.hype-btn-instagram.undone");
+    if (instagram && !skipInstagram) {
+      const instagramUrl = instagram.getAttribute("data-url");
+      instagram.click();
+      return { phase: "instagram-opening", instagramUrl };
+    }
     const button = await waitForButton();
     if (button.tagName !== "A" || button.id !== "gateDownloadButton") {
       throw new Error("Hypeddit's final Download control had an unexpected structure.");

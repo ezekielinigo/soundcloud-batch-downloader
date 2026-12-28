@@ -87,6 +87,11 @@ browser.tabs.onCreated.addListener((tab) => {
   void hypedditDownloads.onTabCreated(tab);
 });
 
+browser.webRequest.onBeforeRequest.addListener(
+  (details) => hypedditDownloads.onSpotifyCallback(details),
+  { urls: ["https://hypeddit.com/spotify_callback*", "https://www.hypeddit.com/spotify_callback*"], types: ["main_frame"] }
+);
+
 browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   hypedditDownloads.onTabUpdated(tabId, changeInfo, tab);
 });
