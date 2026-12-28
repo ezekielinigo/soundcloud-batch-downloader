@@ -1,39 +1,44 @@
-# SOUNDCLOUD BATCH DOWNLOADER
+# SoundCloud Batch Downloader
 
-A Firefox sidebar extension that scans the tracklist of a SoundCloud playlist and reveals download links where possible:
+A Firefox sidebar extension that scans a SoundCloud playlist and reports available download options.
 
-- `Soundcloud` - on tracks with downloads enabled
-- `Hypeddit` - on tracks where a matching link is found in the description
-- `Bandcamp` - on Bandcamp links, with support for album and free/paid/email needed downloads
+## Supported sources
 
-## USAGE
+- **SoundCloud** - download tracks when the uploader has enabled downloads.
+- **Hypeddit** - can automatically fill email forms and complete Spotify & Instagram gates.
+- **Bandcamp** - can automatically find and download tracks whenever possible (both direct and email downloads).
+- **Droploud and Pumpyoursound** - detect links to these services in the report.
 
-1. Open `about:debugging#/runtime/this-firefox`.
-2. Choose **Load Temporary Add-on**.
-3. Select `manifest.json` from this folder.
-4. Click the extension toolbar button to open its persistent sidebar, then choose **Scan playlist**. No playlist scrolling is required, and the scan can continue while another tab or window is active.
+Support depends on the page's gate and may not cover every variation. Third-party websites can change their layouts or requirements.
 
-- `Settings` - contains details used to autofill form data
-- `TITLE` - hyperlinks to the SoundCloud track page
-- `LINK` - hyperlinks to the discovered download page
-- `DOWNLOAD` - buttons that autofill forms and initiate downloads straight from the extension
+## Install and use
+
+1. Open Firefox and visit `about:debugging#/runtime/this-firefox`.
+2. Choose **Load Temporary Add-on** and select this repository's `manifest.json`.
+3. Open a SoundCloud playlist in Firefox.
+4. Click the extension's toolbar button to open the sidebar, then choose **Scan playlist**. The scan can continue while another tab or window is active; scrolling through the playlist first is not required.
+
+- **Title** opens the SoundCloud track page.
+- **Link** opens a discovered source page.
+- **Download** starts the download and displays its progress.
+
+## Settings and report
+
+Open **Settings** in the sidebar and save the name and email you want used for Hypeddit email forms. Submitting an email gate shares that address with the gate provider and artist. If either setting is blank, the extension uses the corresponding `DEFAULT_GATE_NAME` or `DEFAULT_GATE_EMAIL` value in `hypeddit-download-runner.js`.
 
 ## TODO
 
 - Add support for more gates
-	- hypeddit alternate (https://soundcloud.com/litkvt/charli-xcx-1999-kat-remix-2)
 	- linksr.io (https://soundcloud.com/jaxonwild/choparezz)
-	- valorizd.app (https://soundcloud.com/ader2k/overseas-x-jeans-ader2k)
-	- toneden.io (https://soundcloud.com/ornomusic/realspring)
-	- ffm.to (https://soundcloud.com/nightmoderecs/cani)
-	- lnk.to (https://soundcloud.com/elmyxmusic/revesaparremix)
-	- Dropbox & Google Drive (https://soundcloud.com/xxena_00/elysian-hardcore)
+    - valorizd.app (https://soundcloud.com/ader2k/overseas-x-jeans-ader2k)
+    - ffm.to (https://soundcloud.com/nightmoderecs/cani)
+    - lnk.to (https://soundcloud.com/elmyxmusic/revesaparremix)
+    - Dropbox & Google Drive (https://soundcloud.com/xxena_00/elysian-hardcore)
 - Fix region locked tracks appearing only as unavailable and not region locked
-- Add batch auto download
-- Add start/end scan playlist markers
+- Add batch downloads and start/end playlist markers
 - Fix on "Finished" pill hover, stuck at loading cursor
 - Fix latest playlist scan not being saved on extension close
 - Add manual "Downloaded" tickbox to mark existing tracks on disk
 - Add import/export playlist scan with download status
-- Add hierarchy for tracks with multiple links
+- Add hierarchy for tracks with multiple links (Soundcloud direct > Hypeddit > Bandcamp > everything else)
 - Fix various bugs that occur when re-running the extension on other playlists
