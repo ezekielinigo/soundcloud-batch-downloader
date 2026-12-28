@@ -13,7 +13,8 @@
     "https://bandcamp.com/*",
     "https://*.bandcamp.com/*",
     "https://hypeddit.com/*",
-    "https://www.hypeddit.com/*"
+    "https://www.hypeddit.com/*",
+    "https://www.dropbox.com/*"
   ],
   "action": {
     "default_title": "Open SoundCloud Playlist Report"

@@ -12,6 +12,10 @@
     }
   }
 
+  function isDropboxUrl(value) {
+    try { const url = new URL(value); return url.protocol === "https:" && url.hostname === "www.dropbox.com"; } catch (_) { return false; }
+  }
+
   function comparableUrl(value) {
     try {
       const url = new URL(value);
@@ -170,9 +174,9 @@
           throw new Error("Hypeddit automation returned an invalid response.");
         }
         run.finalClicked = true;
-        if (run.destinationReady) void finishLink(run, run.destinationUrl);
+        if (run.destinationReady && !isDropboxUrl(run.destinationUrl)) void finishLink(run, run.destinationUrl);
       } catch (error) {
-        await fail(run, error);
+        if (!run.dropboxStarted && !isDropboxUrl(run.destinationUrl) && run.phase !== "downloading") await fail(run, error);
       } finally {
         run.executing = false;
         if (run.spotifyPopupClosed && run.phase === "spotify-verification" && !run.finished) {
@@ -186,32 +190,55 @@
       }
     }
 
+    async function invokeDropbox(run, tabId) {
+      if (run.finished || run.dropboxStarted || run.phase !== "waiting-for-download") return;
+      run.dropboxStarted = true;
+      try {
+        const tab = await browser.tabs.get(tabId);
+        if (!isDropboxUrl(tab.url)) throw new Error("Dropbox opened an unsupported page.");
+        rememberPage(run, tab.url);
+        await sendProgress(run, "processing", "Starting the Dropbox download…");
+        await browser.scripting.executeScript({ target: { tabId }, files: ["dropbox-download-runner.js"] });
+        const results = await browser.scripting.executeScript({ target: { tabId }, func: () => globalThis.DropboxDownloadRunner.run() });
+        const result = results.find((entry) => entry.frameId === 0) || results[0];
+        if (result?.error) throw new Error(result.error.message || String(result.error));
+        if (result?.result?.phase !== "clicked") throw new Error("Dropbox automation returned an invalid response.");
+      } catch (error) {
+        if (run.phase !== "downloading" && !run.finished) await fail(run, error);
+      }
+    }
+
     async function pump() {
       if (activeRun || queue.length === 0) return;
       const run = queue.shift();
       activeRun = run;
       run.phase = "opening";
-      await sendProgress(run, "opening", "Opening Hypeddit in a muted background tab…");
+      await sendProgress(run, "opening", `Opening ${run.service} in a muted background tab…`);
       try {
         const tab = await browser.tabs.create({ url: run.url, active: false });
         run.rootTabId = tab.id;
         await ownTab(run, tab);
         run.timeout = setTimeout(() => {
-          void fail(run, new Error("Hypeddit did not finish opening a supported download page in time."));
+          void fail(run, new Error(`${run.service} did not finish opening a supported download page in time.`));
         }, timeoutMs);
-        if (tab.status === "complete" && isHypedditUrl(tab.url)) void invokeRunner(run);
+        if (tab.status === "complete") {
+          if (run.service === "Dropbox" && isDropboxUrl(tab.url)) { run.phase = "waiting-for-download"; void invokeDropbox(run, tab.id); }
+          else if (isHypedditUrl(tab.url)) void invokeRunner(run);
+        }
       } catch (error) {
         await fail(run, error);
       }
     }
 
-    async function start(message) {
+    async function start(message, service = "Hypeddit") {
       const runId = typeof message?.runId === "string" ? message.runId : "";
-      if (!runId) throw new Error("The Hypeddit download request is missing its report item.");
-      if (!isHypedditUrl(message?.url)) throw new Error("The requested Hypeddit URL is not supported.");
+      if (!runId) throw new Error(`The ${service} download request is missing its report item.`);
+      if (!(service === "Dropbox" ? isDropboxUrl(message?.url) : isHypedditUrl(message?.url))) throw new Error(`The requested ${service} URL is not supported.`);
       if (runsByRunId.has(runId)) return { started: false, duplicate: true };
       const run = {
         runId,
+        service,
+        dropboxStarted: false,
         url: message.url,
         phase: "queued",
         rootTabId: null,
@@ -236,7 +263,7 @@
       };
       runsByRunId.set(runId, run);
       queue.push(run);
-      await sendProgress(run, "queued", "Queued for Hypeddit download.");
+      await sendProgress(run, "queued", `Queued for ${service} download.`);
       void pump();
       return { started: true, queued: activeRun !== run };
     }
@@ -250,6 +277,7 @@
       if (!run || run.finished) return;
       await ownTab(run, tab);
       if (/^(?:www\.)?instagram\.com$/i.test(hostnameOf(tab.url))) void closeInstagramPopup(run, tab.id);
+      if (tab.status === "complete" && isDropboxUrl(tab.url) && run.phase === "waiting-for-download") void invokeDropbox(run, tab.id);
     }
 
     async function closeInstagramPopup(run, tabId) {
@@ -292,9 +320,13 @@
       }
       if (tabId === run.rootTabId && run.phase === "waiting-for-download" && run.destinationUrl && changeInfo?.status === "complete") {
         run.destinationReady = true;
-        if (run.finalClicked) void finishLink(run, run.destinationUrl);
+        if (run.finalClicked && !isDropboxUrl(currentUrl)) void finishLink(run, run.destinationUrl);
       }
       rememberPage(run, currentUrl);
+      if (changeInfo?.status === "complete" && isDropboxUrl(currentUrl) && (run.phase === "waiting-for-download" || (run.phase === "opening" && run.service === "Dropbox"))) {
+        if (run.phase === "opening") run.phase = "waiting-for-download";
+        void invokeDropbox(run, tabId);
+      }
       if (tabId === run.rootTabId && run.phase === "opening" && changeInfo?.status === "complete" && isHypedditUrl(currentUrl)) {
         void invokeRunner(run);
       }
@@ -357,7 +389,7 @@
         return true;
       }
       if (delta.state?.current === "interrupted" || delta.error?.current) {
-        await finishDownload(run, "failed", delta.error?.current || "The Hypeddit download was interrupted.");
+        await finishDownload(run, "failed", delta.error?.current || `The ${run.service} download was interrupted.`);
         return true;
       }
       return false;
@@ -365,6 +397,7 @@
 
     return Object.freeze({
       start,
+      startDropbox: (message) => start(message, "Dropbox"),
       onTabCreated,
       onSpotifyCallback,
       onTabUpdated,

@@ -240,3 +240,49 @@ test("rejects duplicate active or queued run IDs", async () => {
   assert.equal(first.started, true);
   assert.deepEqual({ ...second }, { started: false, duplicate: true });
 });
+
+test("direct Dropbox download closes its owned tab when Firefox creates the download", async () => {
+  const mock = harness();
+  const url = "https://www.dropbox.com/scl/fi/example/file.wav?dl=0";
+  await mock.manager.startDropbox({ runId: "dropbox", url });
+  await flush();
+  await completeRootLoad(mock);
+  assert.ok(mock.messages.some((message) => message.runId === "dropbox" && message.message.includes("Starting the Dropbox")));
+  assert.equal(mock.removed.length, 0);
+  assert.equal(await mock.manager.onDownloadCreated({ id: 70, referrer: url, state: "in_progress" }), true);
+  assert.deepEqual(mock.removed, [mock.created[0].id]);
+  await mock.manager.onDownloadChanged({ id: 70, state: { current: "complete" } });
+});
+
+test("handles Dropbox reached through a Hypeddit same-tab redirect", async () => {
+  const mock = harness();
+  await mock.manager.start({ runId: "redirect", url: "https://hypeddit.com/a/link" });
+  await flush();
+  await completeRootLoad(mock);
+  const root = mock.created[0];
+  const url = "https://www.dropbox.com/s/example/file?dl=0";
+  mock.tabs.get(root.id).url = url;
+  mock.manager.onTabUpdated(root.id, { url }, { ...mock.tabs.get(root.id) });
+  mock.manager.onTabUpdated(root.id, { status: "complete" }, { ...mock.tabs.get(root.id) });
+  await flush();
+  assert.ok(mock.messages.some((message) => message.message.includes("Starting the Dropbox")));
+  assert.equal(mock.messages.some((message) => message.state === "finished"), false);
+  await mock.manager.onDownloadCreated({ id: 71, referrer: url, state: "complete" });
+  assert.ok(mock.removed.includes(root.id));
+});
+
+test("handles Dropbox opened in an owned child tab", async () => {
+  const mock = harness();
+  await mock.manager.start({ runId: "child", url: "https://hypeddit.com/a/link" });
+  await flush();
+  await completeRootLoad(mock);
+  const root = mock.created[0];
+  const child = { id: 99, openerTabId: root.id, url: "https://www.dropbox.com/s/example/file", status: "loading" };
+  mock.tabs.set(child.id, child);
+  await mock.manager.onTabCreated(child);
+  mock.manager.onTabUpdated(child.id, { status: "complete" }, child);
+  await flush();
+  assert.ok(mock.messages.some((message) => message.message.includes("Starting the Dropbox")));
+  await mock.manager.onDownloadCreated({ id: 72, referrer: child.url, state: "complete" });
+  assert.deepEqual(mock.removed.sort((a, b) => a - b), [root.id, child.id]);
+});

@@ -588,6 +588,7 @@ browser.runtime.onMessage.addListener((message, sender) => {
   if (message?.type === "startBandcampFreeDownload") return startBandcampFreeDownload(message);
   if (message?.type === "startSoundcloudDownload") return startSoundcloudDownload(message);
   if (message?.type === "startHypedditDownload") return hypedditDownloads.start(message);
+  if (message?.type === "startDropboxDownload") return hypedditDownloads.startDropbox(message);
   if (message?.type === "soundcloudRunnerResult") {
     const run = soundcloudRunsByTabId.get(sender.tab?.id);
     if (!run || run.finished || run.phase !== "waiting-for-download") return undefined;

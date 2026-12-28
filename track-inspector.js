@@ -4,6 +4,7 @@
     droploud: "fa-solid fa-d",
     hypeddit: "fa-solid fa-h",
     pumpyoursound: "fa-solid fa-p",
+    dropbox: "fa-brands fa-dropbox",
     bandcamp: "fa-solid fa-b"
   });
 
@@ -13,6 +14,7 @@
   });
 
   const linkPatterns = {
+    dropbox: /https?:\/\/www\.dropbox\.com\/[^\s"'<>()\\]+/ig,
     bandcamp: /https?:\/\/[a-z0-9-]+\.bandcamp\.com\/(?:track|album)\/[^/?#\s"'<>()\\]+(?=$|[?#\s"'<>()\[\]{}.,;!])/ig,
     hypeddit: /https?:\/\/(?:www\.)?hypeddit\.com\/[^/?#\s"'<>()\\]+(?:\/[^/?#\s"'<>()\\]+)?(?=$|[?#\s"'<>()\[\]{}.,;!])/ig,
     droploud: /https?:\/\/droploud\.com\/(?:track|gate)\/[^/?#\s"'<>()\\]+(?=$|[?#\s"'<>()\[\]{}.,;!])/ig,
@@ -202,6 +204,9 @@
       ...anchorHrefs(content).filter(isBandcampReleaseUrl),
       ...uniqueLinks(content, linkPatterns.bandcamp)
     ])];
+    const dropbox = linksMatching(content, linkPatterns.dropbox, (value) => {
+      try { const url = new URL(value); return url.protocol === "https:" && url.hostname === "www.dropbox.com"; } catch (_) { return false; }
+    });
     const hypeddit = linksMatching(content, linkPatterns.hypeddit, isHypedditUrl);
     const droploud = linksMatching(content, linkPatterns.droploud, isDroploudUrl);
     const pumpyoursound = uniqueLinks(content, linkPatterns.pumpyoursound);
@@ -211,6 +216,7 @@
       try { soundcloudDownload = new URL(downloadUrl, track.url).href; } catch (_) { /* use track page */ }
     }
     if (downloadable) logs.push({ label: "Soundcloud", iconClass: ICON_CLASSES.soundcloud, url: soundcloudDownload, trackUrl: track.url });
+    for (const url of dropbox) logs.push({ label: "Dropbox", iconClass: ICON_CLASSES.dropbox, url });
     for (const url of hypeddit) logs.push({ label: "Hypeddit", iconClass: ICON_CLASSES.hypeddit, url });
     for (const url of droploud) logs.push({ label: "Droploud", iconClass: ICON_CLASSES.droploud, url });
     for (const url of pumpyoursound) logs.push({ label: "Pumpyoursound", iconClass: ICON_CLASSES.pumpyoursound, url });
