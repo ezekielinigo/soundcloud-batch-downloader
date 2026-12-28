@@ -94,41 +94,65 @@
       || links.find(isBandcampReleaseUrl);
   }
 
-  function normalizedTitle(value, { removeParenthetical = false } = {}) {
-    let title = String(value || "");
-    if (removeParenthetical) title = title.replace(/[\[(][^\])]*[\])]/g, " ");
-    return title.normalize("NFKD")
+  // Preserve version labels separately instead of discarding parenthetical text.
+  // Content words must all agree; their order need not agree.
+  function titleParts(value) {
+    let title = String(value || "").normalize("NFKD")
       .replace(/[\u0300-\u036f]/g, "")
       .toLowerCase()
-      .replace(/[^a-z0-9]+/g, " ")
-      .trim()
-      .replace(/\s+/g, " ");
+      .replace(/[’'ʼ]/g, "")
+      .replace(/&/g, " and ")
+      .replace(/[^\p{L}\p{N}]+/gu, " ")
+      .trim().replace(/\s+/g, " ");
+    const versions = new Set();
+    const specific = new Set();
+    const phrases = [
+      [/\bclub mix\b/g, "remix", "club"],
+      [/\bextended (?:mix|remix|edit|version)\b/g, "remix", "extended"],
+      [/\bradio (?:mix|edit|version)\b/g, "edit", "radio"],
+      [/\b(?:remix|remixed)\b/g, "remix", null],
+      [/\b(?:edit|edited)\b/g, "edit", null],
+      [/\b(?:live|instrumental|acoustic|original)\b/g, null, null]
+    ];
+    for (const [pattern, category, detail] of phrases) {
+      title = title.replace(pattern, (match) => {
+        versions.add(category || match);
+        if (detail) specific.add(detail);
+        return " ";
+      });
+    }
+    return { words: title.trim().split(/\s+/).filter(Boolean).sort(), versions, specific };
   }
 
-  function levenshteinDistance(left, right) {
-    const previous = Array.from({ length: right.length + 1 }, (_, index) => index);
-    for (let row = 1; row <= left.length; row += 1) {
-      const current = [row];
-      for (let column = 1; column <= right.length; column += 1) {
-        current[column] = left[row - 1] === right[column - 1]
-          ? previous[column - 1]
-          : 1 + Math.min(previous[column], current[column - 1], previous[column - 1]);
-      }
-      previous.splice(0, previous.length, ...current);
-    }
-    return previous[right.length];
+  function sameSet(left, right) {
+    return left.size === right.size && [...left].every((value) => right.has(value));
   }
 
   function titleSimilarity(left, right) {
-    const fullLeft = normalizedTitle(left);
-    const fullRight = normalizedTitle(right);
-    const baseLeft = normalizedTitle(left, { removeParenthetical: true });
-    const baseRight = normalizedTitle(right, { removeParenthetical: true });
-    const score = (first, second) => {
-      if (!first || !second) return 0;
-      return 1 - (levenshteinDistance(first, second) / Math.max(first.length, second.length));
+    const a = titleParts(left);
+    const b = titleParts(right);
+    if (!a.words.length || !b.words.length) return { score: 0, eligible: false };
+    // Explicitly conflicting version labels must never be treated as equivalent.
+    if ((a.versions.size && b.versions.size && !sameSet(a.versions, b.versions))
+      || (a.specific.size && b.specific.size && !sameSet(a.specific, b.specific))) {
+      return { score: 0, eligible: false };
+    }
+    let common = 0;
+    let i = 0;
+    let j = 0;
+    while (i < a.words.length && j < b.words.length) {
+      if (a.words[i] === b.words[j]) { common++; i++; j++; }
+      else if (a.words[i] < b.words[j]) i++;
+      else j++;
+    }
+    let score = 2 * common / (a.words.length + b.words.length);
+    if (!sameSet(a.versions, b.versions)) score -= 0.12;
+    if (!sameSet(a.specific, b.specific)) score -= 0.04;
+    return {
+      score,
+      // Differences in remaining words may be a different song or remixer.
+      eligible: common === a.words.length && common === b.words.length
     };
-    return Math.max(score(fullLeft, fullRight), score(baseLeft, baseRight));
   }
 
   function bandcampPrice(document) {
@@ -155,9 +179,13 @@
         url: new URL(anchor.getAttribute("href"), albumUrl).href
       }))
       .filter((candidate) => isBandcampReleaseUrl(candidate.url) && /\/track\//i.test(new URL(candidate.url).pathname))
-      .map((candidate) => ({ ...candidate, score: titleSimilarity(soundcloudTitle, candidate.title) }))
+      .map((candidate) => ({ ...candidate, ...titleSimilarity(soundcloudTitle, candidate.title) }))
       .sort((left, right) => right.score - left.score);
-    return candidates[0]?.score >= 0.9 ? candidates[0] : null;
+    const best = candidates[0];
+    if (!best?.eligible || best.score < 0.9) return null;
+    // A near-tied alternative may be another remixer or a less specific version.
+    if (candidates[1] && best.score - candidates[1].score < 0.08) return null;
+    return best;
   }
 
   async function classifyBandcamp(url, soundcloudTitle) {
