@@ -48,6 +48,7 @@ function harness({ spotify = false, instagram = false, popupOpenTimeoutMs = 5000
     }
   };
   const context = { browser, URL, clearTimeout, setTimeout };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "settings.js"), "utf8"), context);
   vm.runInNewContext(source, context);
   const manager = context.HypedditDownloadManager.create(browser, { timeoutMs: 5000, popupOpenTimeoutMs });
   return { browser, manager, messages, tabs, created, muted, removed };

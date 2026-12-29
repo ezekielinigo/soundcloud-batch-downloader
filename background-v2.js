@@ -8,9 +8,6 @@ const TRACK_BATCH_SIZE = 30;
 const REQUEST_CONTEXT_PREFIX = "soundcloudRequestContext:";
 const memoryRequestContexts = new Map();
 const DOWNLOAD_START_TIMEOUT_MS = 30000;
-const SETTINGS_KEY = "settings";
-const LOCAL_DEFAULT_SETTINGS_FILE = "default-settings.local.json";
-const BANDCAMP_FILE_TYPES = new Set(["mp3-v0", "mp3-320", "flac", "aac", "ogg-vorbis", "alac", "wav", "aiff"]);
 const bandcampRunsByTabId = new Map();
 const activeBandcampRunIds = new Map();
 const soundcloudRunsByTabId = new Map();
@@ -118,27 +115,9 @@ function isBandcampPageUrl(value) {
   }
 }
 
-function normalizedBandcampSettings(value) {
-  const source = value && typeof value === "object" ? value : {};
-  const timeout = Number.isInteger(source.tabTimeout) && source.tabTimeout >= 0 ? source.tabTimeout : 30000;
-  return {
-    bandcampEmail: typeof source.bandcampEmail === "string" ? source.bandcampEmail.trim() : "",
-    bandcampFileType: BANDCAMP_FILE_TYPES.has(source.bandcampFileType) ? source.bandcampFileType : "mp3-v0",
-    autoCloseTabs: source.autoCloseTabs === true,
-    tabTimeout: timeout
-  };
-}
-
 async function bandcampSettingsForRun() {
-  const stored = await browser.storage.local.get(SETTINGS_KEY);
-  if (stored[SETTINGS_KEY] && typeof stored[SETTINGS_KEY] === "object") {
-    return normalizedBandcampSettings(stored[SETTINGS_KEY]);
-  }
-  try {
-    const response = await fetch(browser.runtime.getURL(LOCAL_DEFAULT_SETTINGS_FILE), { cache: "no-store" });
-    if (response.ok) return normalizedBandcampSettings(await response.json());
-  } catch (_) { /* local defaults are optional */ }
-  return normalizedBandcampSettings(null);
+  const settings = await globalThis.ExtensionSettings.readSettings(browser);
+  return { ...settings, bandcampEmail: settings.bandcampEmail.trim() };
 }
 
 async function sendBandcampProgress(run, state, message = "") {

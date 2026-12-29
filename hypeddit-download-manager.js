@@ -143,9 +143,8 @@
         if (!isHypedditUrl(tab.url)) return;
         run.phase = "waiting-for-download";
         await sendProgress(run, "processing", "Activating Hypeddit's final Download control…");
-        const stored = await browser.storage.local.get("settings");
-        const settings = stored.settings || {};
-        await browser.scripting.executeScript({ target: { tabId: run.rootTabId }, files: ["hypeddit-download-runner.js"] });
+        const settings = await globalThis.ExtensionSettings.readSettings(browser);
+        await browser.scripting.executeScript({ target: { tabId: run.rootTabId }, files: ["settings.js", "hypeddit-download-runner.js"] });
         const results = await browser.scripting.executeScript({
           target: { tabId: run.rootTabId },
           func: (options) => globalThis.HypedditDownloadRunner.run(options),

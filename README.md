@@ -8,6 +8,7 @@ A Firefox sidebar extension that scans a SoundCloud playlist and reports availab
 - **Hypeddit** - can automatically fill email forms and complete Spotify & Instagram gates.
 - **Bandcamp** - can automatically find and download tracks whenever possible (both direct and email downloads).
 - **Droploud** - can work through supported email, Instagram, SoundCloud, and Droploud follow gate steps.
+- **Dropbox** - can automatically download via links to single tracks, but not to folders (yet).
 - **Pumpyoursound** - detect links to this service in the report.
 
 Support depends on the page's gate and may not cover every variation. Third-party websites can change their layouts or requirements.
@@ -25,9 +26,7 @@ Support depends on the page's gate and may not cover every variation. Third-part
 
 ## Settings and report
 
-Open **Settings** in the sidebar and save the name and email you want used for Hypeddit email forms. Submitting an email gate shares that address with the gate provider and artist. If either setting is blank, the extension uses the corresponding `DEFAULT_GATE_NAME` or `DEFAULT_GATE_EMAIL` value in `hypeddit-download-runner.js`.
-
-Droploud uses the saved gate email and comment, defaulting to `batman@gmail.com` and `heart!` when blank. It automatically checks required email consent, opens Instagram links, and completes supported SoundCloud gate steps.
+Open **Settings** in the sidebar and save the name and email you want used for Hypeddit email forms. Submitting an email gate shares that address with the gate provider and artist. If either setting is blank, the extension uses the corresponding `DEFAULT_GATE_NAME`, `DEFAULT_GATE_EMAIL`, and `DEFAULT_GATE_COMMENT` value in `settings.js`.
 
 ## TODO
 
@@ -36,7 +35,7 @@ Droploud uses the saved gate email and comment, defaulting to `batman@gmail.com`
     - valorizd.app (https://soundcloud.com/ader2k/overseas-x-jeans-ader2k)
     - ffm.to (https://soundcloud.com/nightmoderecs/cani)
     - lnk.to (https://soundcloud.com/elmyxmusic/revesaparremix)
-    - Dropbox & Google Drive (https://soundcloud.com/xxena_00/elysian-hardcore)
+    - Google Drive (https://soundcloud.com/xxena_00/elysian-hardcore)
 - Fix region locked tracks appearing only as unavailable and not region locked
 - Add batch downloads and start/end playlist markers
 - Fix on "Finished" pill hover, stuck at loading cursor

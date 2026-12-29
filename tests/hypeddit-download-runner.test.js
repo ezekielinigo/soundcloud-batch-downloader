@@ -33,6 +33,7 @@ function loadRunner({ href = "https://hypeddit.com/artist/track", button = null,
     clearTimeout,
     setTimeout: immediateTimeout ? (callback) => { queueMicrotask(callback); return 1; } : setTimeout
   };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "settings.js"), "utf8"), context);
   vm.runInNewContext(source, context);
   return context.HypedditDownloadRunner;
 }

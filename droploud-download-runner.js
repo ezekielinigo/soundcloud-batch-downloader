@@ -1,6 +1,5 @@
 (() => {
   const STEP_TIMEOUT_MS = 30000;
-  const DEFAULT_GATE_EMAIL = "batman@gmail.com";
   const POLL_MS = 200;
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const text = (element) => (element?.textContent || "").replace(/\s+/g, " ").trim();
@@ -108,7 +107,7 @@
       const { stage, step } = current;
       await notify("droploudProgress", { message: `Processing Droploud: ${step.kind}…` });
       if (step.kind === "email") {
-        const email = gateEmail.trim() || DEFAULT_GATE_EMAIL;
+        const email = gateEmail.trim() || globalThis.ExtensionSettings.DEFAULT_GATE_EMAIL;
         setInput(step.input, email);
         const form = step.input.closest("form") || stage;
         const consent = form.querySelector('input[type="checkbox"][required][name="consent"]');
@@ -134,7 +133,7 @@
       } else if (step.kind === "connect") {
         const comment = stage.querySelector("#dltg-sc-comment");
         if (visible(comment)) {
-          setInput(comment, gateComment.trim() || "heart!");
+          setInput(comment, gateComment.trim() || globalThis.ExtensionSettings.DEFAULT_GATE_COMMENT);
           await sleep(POLL_MS);
         }
         await popupAction("connect", step.button);

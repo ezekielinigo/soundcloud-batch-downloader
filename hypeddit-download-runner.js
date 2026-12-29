@@ -1,8 +1,6 @@
 (() => {
   const WAIT_TIMEOUT_MS = 25000;
   const BUTTON_SELECTOR = "a#gateDownloadButton.free_dwln:is([data-type='gate'], [data-type='linkGate'])";
-  const DEFAULT_GATE_NAME = "batman";
-  const DEFAULT_GATE_EMAIL = "batman@gmail.com";
 
   function isSupportedPage(value = location.href) {
     try {
@@ -54,8 +52,8 @@
     }
     const emailStep = document.querySelector(".email #step_email #email_to_downloads_next");
     if (emailStep) {
-      gateName = gateName.trim() || DEFAULT_GATE_NAME.trim();
-      gateEmail = gateEmail.trim() || DEFAULT_GATE_EMAIL.trim();
+      gateName = gateName.trim() || globalThis.ExtensionSettings.DEFAULT_GATE_NAME.trim();
+      gateEmail = gateEmail.trim() || globalThis.ExtensionSettings.DEFAULT_GATE_EMAIL.trim();
       const name = document.querySelector(".email #step_email #email_name");
       const email = document.querySelector(".email #step_email #email_address");
       if (!email) throw new Error("Hypeddit's email form is incomplete.");

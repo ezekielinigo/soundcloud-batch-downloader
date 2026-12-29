@@ -21,7 +21,7 @@
     "default_title": "Open SoundCloud Playlist Report"
   },
   "background": {
-    "scripts": ["connected-accounts.js", "hypeddit-download-manager.js", "droploud-download-manager.js", "background-v2.js"]
+    "scripts": ["settings.js", "connected-accounts.js", "hypeddit-download-manager.js", "droploud-download-manager.js", "background-v2.js"]
   },
   "sidebar_action": {
     "default_title": "Playlist report",

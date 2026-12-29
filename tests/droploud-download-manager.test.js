@@ -51,6 +51,7 @@ function harness({ settings = {}, realPopup = false, buttons = [], popupOpenTime
     } }
   };
   const context = { URL, setTimeout, clearTimeout };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "settings.js"), "utf8"), context);
   vm.runInNewContext(source, context);
   manager = context.DroploudDownloadManager.create(browser, { deadlineTimeoutMs, popupOpenTimeoutMs, pollMs: 5, claimMs: 30 });
   return { manager, browser, messages, created, removed, injections, tabs };

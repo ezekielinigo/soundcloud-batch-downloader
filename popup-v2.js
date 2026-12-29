@@ -23,20 +23,7 @@ let latestResults = [];
 let debugLog = {};
 const downloadRunStates = new Map();
 const downloadButtonsByRunId = new Map();
-const SETTINGS_KEY = "settings";
-const LOCAL_DEFAULT_SETTINGS_FILE = "default-settings.local.json";
-const DEFAULT_SETTINGS = Object.freeze({
-  gateEmail: "",
-  gateName: "",
-  gateComment: "",
-  bandcampEmail: "",
-  bandcampFileType: "mp3-v0",
-  autoCloseTabs: false,
-  tabTimeout: 30000
-});
-const BANDCAMP_FILE_TYPES = new Set([
-  "mp3-v0", "mp3-320", "flac", "aac", "ogg-vorbis", "alac", "wav", "aiff"
-]);
+const { SETTINGS_KEY, DEFAULT_SETTINGS, normalizedSettings } = globalThis.ExtensionSettings;
 const BANDCAMP_ORIGINS = [
   "https://bandcamp.com/*",
   "https://*.bandcamp.com/*"
@@ -47,34 +34,6 @@ const HYPEDDIT_ORIGINS = [
   "https://hypeddit.com/*",
   "https://www.hypeddit.com/*"
 ];
-
-function normalizedSettings(value) {
-  const source = value && typeof value === "object" ? value : {};
-  const timeout = Number.isInteger(source.tabTimeout) && source.tabTimeout >= 0
-    ? source.tabTimeout
-    : DEFAULT_SETTINGS.tabTimeout;
-  return {
-    gateEmail: typeof source.gateEmail === "string" ? source.gateEmail : DEFAULT_SETTINGS.gateEmail,
-    gateName: typeof source.gateName === "string" ? source.gateName : DEFAULT_SETTINGS.gateName,
-    gateComment: typeof source.gateComment === "string" ? source.gateComment : DEFAULT_SETTINGS.gateComment,
-    bandcampEmail: typeof source.bandcampEmail === "string" ? source.bandcampEmail : DEFAULT_SETTINGS.bandcampEmail,
-    bandcampFileType: BANDCAMP_FILE_TYPES.has(source.bandcampFileType)
-      ? source.bandcampFileType
-      : DEFAULT_SETTINGS.bandcampFileType,
-    autoCloseTabs: source.autoCloseTabs === true,
-    tabTimeout: timeout
-  };
-}
-
-async function localDefaultSettings() {
-  try {
-    const response = await fetch(browser.runtime.getURL(LOCAL_DEFAULT_SETTINGS_FILE), { cache: "no-store" });
-    if (!response.ok) return DEFAULT_SETTINGS;
-    return normalizedSettings(await response.json());
-  } catch (_) {
-    return DEFAULT_SETTINGS;
-  }
-}
 
 function settingsFromForm() {
   const formData = new FormData(settingsForm);
@@ -111,7 +70,7 @@ async function loadSettings() {
       fillSettingsForm(normalizedSettings(stored[SETTINGS_KEY]));
       return;
     }
-    const settings = await localDefaultSettings();
+    const settings = await globalThis.ExtensionSettings.localDefaultSettings(browser);
     await browser.storage.local.set({ [SETTINGS_KEY]: settings });
     fillSettingsForm(settings);
   } catch (error) {

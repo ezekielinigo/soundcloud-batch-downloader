@@ -84,11 +84,10 @@
         if (!isDroploudUrl(tab.url)) return;
         run.pageUrls.add(tab.url);
         run.phase = "processing";
-        const stored = await browser.storage.local.get("settings");
-        const settings = stored.settings || {};
+        const settings = await globalThis.ExtensionSettings.readSettings(browser);
         run.settings = settings;
         await progress(run, "processing", "Processing the Droploud gate…");
-        await browser.scripting.executeScript({ target: { tabId: run.rootTabId }, files: ["droploud-download-runner.js"] });
+        await browser.scripting.executeScript({ target: { tabId: run.rootTabId }, files: ["settings.js", "droploud-download-runner.js"] });
         const result = await browser.scripting.executeScript({
           target: { tabId: run.rootTabId },
           func: (settings) => globalThis.DroploudDownloadRunner.run(settings),
