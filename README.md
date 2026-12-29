@@ -7,7 +7,8 @@ A Firefox sidebar extension that scans a SoundCloud playlist and reports availab
 - **SoundCloud** - download tracks when the uploader has enabled downloads.
 - **Hypeddit** - can automatically fill email forms and complete Spotify & Instagram gates.
 - **Bandcamp** - can automatically find and download tracks whenever possible (both direct and email downloads).
-- **Droploud and Pumpyoursound** - detect links to these services in the report.
+- **Droploud** - can work through supported email, Instagram, SoundCloud, and Droploud follow gate steps.
+- **Pumpyoursound** - detect links to this service in the report.
 
 Support depends on the page's gate and may not cover every variation. Third-party websites can change their layouts or requirements.
 
@@ -25,6 +26,8 @@ Support depends on the page's gate and may not cover every variation. Third-part
 ## Settings and report
 
 Open **Settings** in the sidebar and save the name and email you want used for Hypeddit email forms. Submitting an email gate shares that address with the gate provider and artist. If either setting is blank, the extension uses the corresponding `DEFAULT_GATE_NAME` or `DEFAULT_GATE_EMAIL` value in `hypeddit-download-runner.js`.
+
+Droploud uses the saved gate email and comment, defaulting to `batman@gmail.com` and `heart!` when blank. It automatically checks required email consent, opens Instagram links, and completes supported SoundCloud gate steps.
 
 ## TODO
 

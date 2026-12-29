@@ -17,6 +17,7 @@ const activeBandcampRunIds = new Map();
 const soundcloudRunsByTabId = new Map();
 const activeSoundcloudRunIds = new Map();
 const hypedditDownloads = globalThis.HypedditDownloadManager.create(browser, { timeoutMs: DOWNLOAD_START_TIMEOUT_MS });
+const droploudDownloads = globalThis.DroploudDownloadManager.create(browser);
 
 browser.action.onClicked.addListener(() => browser.sidebarAction.open());
 
@@ -85,6 +86,7 @@ browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
 
 browser.tabs.onCreated.addListener((tab) => {
   void hypedditDownloads.onTabCreated(tab);
+  droploudDownloads.onTabCreated(tab);
 });
 
 browser.webRequest.onBeforeRequest.addListener(
@@ -94,6 +96,7 @@ browser.webRequest.onBeforeRequest.addListener(
 
 browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   hypedditDownloads.onTabUpdated(tabId, changeInfo, tab);
+  droploudDownloads.onTabUpdated(tabId, changeInfo, tab);
 });
 
 function isBandcampReleaseUrl(value) {
@@ -431,6 +434,7 @@ browser.tabs.onRemoved.addListener((tabId) => {
 
 browser.tabs.onRemoved.addListener((tabId) => {
   hypedditDownloads.onTabRemoved(tabId);
+  droploudDownloads.onTabRemoved(tabId);
 });
 
 browser.tabs.onRemoved.addListener((tabId) => {
@@ -445,6 +449,7 @@ browser.tabs.onRemoved.addListener((tabId) => {
 
 browser.downloads.onCreated.addListener((download) => {
   void hypedditDownloads.onDownloadCreated(download);
+  void droploudDownloads.onDownloadCreated(download);
   for (const run of bandcampRunsByTabId.values()) {
     if (runMatchesDownload(run, download)) void finishBandcampDownload(run, download);
   }
@@ -456,6 +461,7 @@ browser.downloads.onCreated.addListener((download) => {
 
 browser.downloads.onChanged.addListener((delta) => {
   void hypedditDownloads.onDownloadChanged(delta);
+  void droploudDownloads.onDownloadChanged(delta);
 });
 
 browser.webRequest.onBeforeSendHeaders.addListener(
@@ -589,6 +595,8 @@ browser.runtime.onMessage.addListener((message, sender) => {
   if (message?.type === "startSoundcloudDownload") return startSoundcloudDownload(message);
   if (message?.type === "startHypedditDownload") return hypedditDownloads.start(message);
   if (message?.type === "startDropboxDownload") return hypedditDownloads.startDropbox(message);
+  if (message?.type === "startDroploudDownload") return droploudDownloads.start(message);
+  if (typeof message?.type === "string" && message.type.startsWith("droploud") && message.type !== "droploudDownloadProgress") return Promise.resolve(droploudDownloads.onMessage(message, sender));
   if (message?.type === "soundcloudRunnerResult") {
     const run = soundcloudRunsByTabId.get(sender.tab?.id);
     if (!run || run.finished || run.phase !== "waiting-for-download") return undefined;

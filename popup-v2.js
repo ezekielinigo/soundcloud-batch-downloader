@@ -41,6 +41,7 @@ const BANDCAMP_ORIGINS = [
   "https://bandcamp.com/*",
   "https://*.bandcamp.com/*"
 ];
+const DROPLOUD_ORIGINS = ["https://droploud.com/*"];
 const DROPBOX_ORIGINS = ["https://www.dropbox.com/*"];
 const HYPEDDIT_ORIGINS = [
   "https://hypeddit.com/*",
@@ -377,6 +378,17 @@ function render(results) {
         downloadList.append(pill);
         return;
       }
+      if (log.label === "Droploud") {
+        const runId = runIdFor("droploud", index, logIndex);
+        const pill = document.createElement("button");
+        pill.type = "button";
+        pill.dataset.runId = runId;
+        pill.dataset.droploudUrl = log.url;
+        downloadButtonsByRunId.set(runId, pill);
+        applyDownloadRunState(runId);
+        downloadList.append(pill);
+        return;
+      }
       if (log.label === "Dropbox") {
         const runId = runIdFor("dropbox", index, logIndex);
         const pill = document.createElement("button");
@@ -431,8 +443,8 @@ function render(results) {
 reportBody.addEventListener("click", async (event) => {
   const pill = event.target.closest("button.pill--download");
   if (!pill || pill.disabled) return;
-  const { runId, bandcampUrl, soundcloudTrackUrl, hypedditUrl, dropboxUrl } = pill.dataset;
-  if (!runId || (!bandcampUrl && !soundcloudTrackUrl && !hypedditUrl && !dropboxUrl)) return;
+  const { runId, bandcampUrl, soundcloudTrackUrl, hypedditUrl, dropboxUrl, droploudUrl } = pill.dataset;
+  if (!runId || (!bandcampUrl && !soundcloudTrackUrl && !hypedditUrl && !dropboxUrl && !droploudUrl)) return;
 
   if (soundcloudTrackUrl) {
     downloadRunStates.set(runId, { state: "opening", message: "Opening SoundCloud in a background tab…" });
@@ -447,16 +459,17 @@ reportBody.addEventListener("click", async (event) => {
     return;
   }
 
-  if (hypedditUrl || dropboxUrl) {
-    const service = dropboxUrl ? "Dropbox" : "Hypeddit";
-    const permissionRequest = browser.permissions.request({ origins: dropboxUrl ? DROPBOX_ORIGINS : [...HYPEDDIT_ORIGINS, ...DROPBOX_ORIGINS] });
+  if (hypedditUrl || dropboxUrl || droploudUrl) {
+    const service = droploudUrl ? "Droploud" : dropboxUrl ? "Dropbox" : "Hypeddit";
+    const origins = droploudUrl ? DROPLOUD_ORIGINS : dropboxUrl ? DROPBOX_ORIGINS : [...HYPEDDIT_ORIGINS, ...DROPBOX_ORIGINS];
+    const permissionRequest = browser.permissions.request({ origins });
     downloadRunStates.set(runId, { state: "queued", message: `Requesting ${service} access…` });
     applyDownloadRunState(runId);
     try {
       if (!(await permissionRequest)) {
         throw new Error(`${service} access was not granted. Click the Download pill again and allow access when Firefox asks.`);
       }
-      const result = await browser.runtime.sendMessage({ type: dropboxUrl ? "startDropboxDownload" : "startHypedditDownload", runId, url: dropboxUrl || hypedditUrl });
+      const result = await browser.runtime.sendMessage({ type: droploudUrl ? "startDroploudDownload" : dropboxUrl ? "startDropboxDownload" : "startHypedditDownload", runId, url: droploudUrl || dropboxUrl || hypedditUrl });
       if (result?.duplicate) return;
       if (!result?.started) throw new Error(`${service} download did not start.`);
     } catch (error) {
@@ -485,7 +498,7 @@ reportBody.addEventListener("click", async (event) => {
 });
 
 browser.runtime.onMessage.addListener((message) => {
-  if (!["bandcampDownloadProgress", "soundcloudDownloadProgress", "hypedditDownloadProgress"].includes(message?.type) || typeof message.runId !== "string") return undefined;
+  if (!["bandcampDownloadProgress", "soundcloudDownloadProgress", "hypedditDownloadProgress", "droploudDownloadProgress"].includes(message?.type) || typeof message.runId !== "string") return undefined;
   if (message.type === "hypedditDownloadProgress" && message.state === "failed" && message.message?.startsWith("Enter your name and email in Hypeddit settings")) {
     settingsDetails.open = true;
     showSettingsStatus(message.message, { error: true });

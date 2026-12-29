@@ -14,13 +14,14 @@
     "https://*.bandcamp.com/*",
     "https://hypeddit.com/*",
     "https://www.hypeddit.com/*",
-    "https://www.dropbox.com/*"
+    "https://www.dropbox.com/*",
+    "https://droploud.com/*"
   ],
   "action": {
     "default_title": "Open SoundCloud Playlist Report"
   },
   "background": {
-    "scripts": ["connected-accounts.js", "hypeddit-download-manager.js", "background-v2.js"]
+    "scripts": ["connected-accounts.js", "hypeddit-download-manager.js", "droploud-download-manager.js", "background-v2.js"]
   },
   "sidebar_action": {
     "default_title": "Playlist report",
