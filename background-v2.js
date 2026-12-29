@@ -7,7 +7,6 @@ const TRACKS_ENDPOINT = "https://api-v2.soundcloud.com/tracks";
 const TRACK_BATCH_SIZE = 30;
 const REQUEST_CONTEXT_PREFIX = "soundcloudRequestContext:";
 const memoryRequestContexts = new Map();
-const BANDCAMP_RUN_TIMEOUT_MS = 30000;
 const DOWNLOAD_START_TIMEOUT_MS = 30000;
 const SETTINGS_KEY = "settings";
 const LOCAL_DEFAULT_SETTINGS_FILE = "default-settings.local.json";
@@ -151,8 +150,7 @@ async function sendBandcampProgress(run, state, message = "") {
 }
 
 function clearBandcampRun(run) {
-  if (run.navigationTimeout) clearTimeout(run.navigationTimeout);
-  if (run.downloadStartTimeout) clearTimeout(run.downloadStartTimeout);
+  if (run.deadlineTimeout) clearTimeout(run.deadlineTimeout);
   if (run.closeTimeout) clearTimeout(run.closeTimeout);
   bandcampRunsByTabId.delete(run.tabId);
   activeBandcampRunIds.delete(run.runId);
@@ -173,7 +171,7 @@ function isSoundcloudTrackUrl(value) {
 }
 
 function clearSoundcloudRun(run) {
-  if (run.downloadStartTimeout) clearTimeout(run.downloadStartTimeout);
+  if (run.deadlineTimeout) clearTimeout(run.deadlineTimeout);
   if (run.closeTimeout) clearTimeout(run.closeTimeout);
   soundcloudRunsByTabId.delete(run.tabId);
   activeSoundcloudRunIds.delete(run.runId);
@@ -204,7 +202,7 @@ async function failSoundcloudRun(run, error) {
 async function finishSoundcloudDownload(run, download) {
   if (!run || run.finished || !soundcloudDownloadMatchesRun(run, download)) return;
   run.finished = true;
-  if (run.downloadStartTimeout) clearTimeout(run.downloadStartTimeout);
+  if (run.deadlineTimeout) clearTimeout(run.deadlineTimeout);
   activeSoundcloudRunIds.delete(run.runId);
   try {
     await browser.runtime.sendMessage({ type: "soundcloudDownloadProgress", runId: run.runId, state: "started", message: downloadedFilename(download) });
@@ -228,9 +226,6 @@ async function invokeSoundcloudRunner(run) {
     run.trackPageUrl = tab.url;
     run.phase = "waiting-for-download";
     run.automationStartedAt = Date.now();
-    run.downloadStartTimeout = setTimeout(() => {
-      void failSoundcloudRun(run, new Error("Firefox did not create the SoundCloud download in time."));
-    }, DOWNLOAD_START_TIMEOUT_MS);
     await browser.scripting.executeScript({ target: { tabId: run.tabId, allFrames: true }, files: ["soundcloud-download-runner.js"] });
   } catch (error) {
     await failSoundcloudRun(run, error);
@@ -245,10 +240,12 @@ async function startSoundcloudDownload(message) {
   if (!isSoundcloudTrackUrl(message?.trackUrl)) throw new Error("The requested SoundCloud page is not a supported track URL.");
   if (activeSoundcloudRunIds.has(runId)) return { started: false, duplicate: true };
 
+  const settings = await bandcampSettingsForRun();
   const tab = await browser.tabs.create({ url: message.trackUrl, active: false });
-  const run = { runId, tabId: tab.id, settings: await bandcampSettingsForRun(), phase: "opening", executing: false, finished: false, closing: false, trackPageUrl: "" };
+  const run = { runId, tabId: tab.id, settings, phase: "opening", executing: false, finished: false, closing: false, trackPageUrl: "" };
   soundcloudRunsByTabId.set(tab.id, run);
   activeSoundcloudRunIds.set(runId, run);
+  run.deadlineTimeout = setTimeout(() => void failSoundcloudRun(run, new Error("Download automation timed out after 30 seconds.")), DOWNLOAD_START_TIMEOUT_MS);
   try {
     await browser.runtime.sendMessage({ type: "soundcloudDownloadProgress", runId, state: "opening", message: "Opening SoundCloud in a background tab…" });
   } catch (_) { /* sidebar closed */ }
@@ -272,7 +269,9 @@ function scheduleBandcampTabClose(run) {
 }
 
 async function finishBandcampEmailHandoff(run) {
+  if (run.finished) return;
   run.finished = true;
+  if (run.deadlineTimeout) clearTimeout(run.deadlineTimeout);
   activeBandcampRunIds.delete(run.runId);
   await sendBandcampProgress(run, "sent-email", "Bandcamp will send the download link to your saved email address.");
   run.closing = true;
@@ -283,8 +282,9 @@ async function finishBandcampEmailHandoff(run) {
 async function finishBandcampDownload(run, download) {
   if (!run || run.finished || !runMatchesDownload(run, download)) return;
   run.finished = true;
-  if (run.downloadStartTimeout) clearTimeout(run.downloadStartTimeout);
+  if (run.deadlineTimeout) clearTimeout(run.deadlineTimeout);
   activeBandcampRunIds.delete(run.runId);
+  scheduleBandcampTabClose(run);
   await sendBandcampProgress(run, "started", downloadedFilename(download));
   if (!run.settings.autoCloseTabs) {
     bandcampRunsByTabId.delete(run.tabId);
@@ -331,6 +331,7 @@ async function invokeBandcampRunner(run, phase) {
       func: (runnerPhase, selectedFileType, email) => globalThis.BandcampDownloadRunner.run(runnerPhase, selectedFileType, email),
       args: [phase, run.settings.bandcampFileType, run.settings.bandcampEmail]
     });
+    if (run.finished) return;
     const mainFrameResult = results.find((entry) => entry.frameId === 0) || results[0];
     if (mainFrameResult?.error) {
       const injectionError = mainFrameResult.error;
@@ -341,9 +342,6 @@ async function invokeBandcampRunner(run, phase) {
 
     if (result.phase === "awaiting-download-page") {
       run.phase = "download";
-      run.navigationTimeout = setTimeout(() => {
-        void failBandcampRun(run, new Error("Timed out waiting for Bandcamp's download page."));
-      }, BANDCAMP_RUN_TIMEOUT_MS);
       await sendBandcampProgress(run, "selecting-format", "Opening Bandcamp's download page…");
       const tab = await browser.tabs.get(run.tabId);
       if (tab.status === "complete" && tab.url && tab.url !== run.releasePageUrl) {
@@ -364,10 +362,6 @@ async function invokeBandcampRunner(run, phase) {
       run.phase = "waiting-for-download";
       run.downloadUrl = result.downloadUrl;
       run.downloadPageUrl = tab.url || "";
-      run.downloadStartTimeout = setTimeout(() => {
-        void failBandcampRun(run, new Error("Firefox did not create the Bandcamp download in time."));
-      }, DOWNLOAD_START_TIMEOUT_MS);
-      scheduleBandcampTabClose(run);
       await sendBandcampProgress(run, "processing", "Waiting for Firefox to start the download…");
       void findAlreadyCreatedDownload(run);
       return;
@@ -397,6 +391,7 @@ async function startBandcampFreeDownload(message) {
   const run = { runId, tabId: tab.id, settings, phase: "release", executing: false, finished: false, closing: false, releasePageUrl: "", downloadPageLoaded: false };
   bandcampRunsByTabId.set(tab.id, run);
   activeBandcampRunIds.set(runId, run);
+  run.deadlineTimeout = setTimeout(() => void failBandcampRun(run, new Error("Download automation timed out after 30 seconds.")), DOWNLOAD_START_TIMEOUT_MS);
   await sendBandcampProgress(run, "opening", "Opening Bandcamp in a background tab…");
   if (tab.status === "complete" && isBandcampPageUrl(tab.url)) void invokeBandcampRunner(run, "release");
   return { started: true };
@@ -409,10 +404,6 @@ browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (run.phase === "download" && changeInfo.url && changeInfo.url !== run.releasePageUrl) run.downloadPageLoaded = true;
   if (run.executing || changeInfo.status !== "complete") return;
   if (run.phase === "download" && !run.downloadPageLoaded) return;
-  if (run.navigationTimeout) {
-    clearTimeout(run.navigationTimeout);
-    run.navigationTimeout = null;
-  }
   void invokeBandcampRunner(run, run.phase);
 });
 
@@ -429,7 +420,7 @@ browser.tabs.onRemoved.addListener((tabId) => {
     clearBandcampRun(run);
     return;
   }
-  void failBandcampRun(run, new Error("The Bandcamp tab was closed before the download started."));
+  void failBandcampRun(run, new Error("Download tab was closed prematurely."));
 });
 
 browser.tabs.onRemoved.addListener((tabId) => {
@@ -444,7 +435,7 @@ browser.tabs.onRemoved.addListener((tabId) => {
     clearSoundcloudRun(run);
     return;
   }
-  void failSoundcloudRun(run, new Error("The SoundCloud tab was closed before the download started."));
+  void failSoundcloudRun(run, new Error("Download tab was closed prematurely."));
 });
 
 browser.downloads.onCreated.addListener((download) => {

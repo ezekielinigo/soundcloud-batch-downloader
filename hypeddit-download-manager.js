@@ -43,7 +43,7 @@
     return value.split(/[\\/]/).pop() || "";
   }
 
-  function create(browser, { timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+  function create(browser, { timeoutMs = DEFAULT_TIMEOUT_MS, popupOpenTimeoutMs = 5000 } = {}) {
     const queue = [];
     const runsByRunId = new Map();
     const runsByTabId = new Map();
@@ -79,10 +79,16 @@
       await Promise.all(ids.map((tabId) => browser.tabs.remove(tabId).catch(() => {})));
     }
 
-    function clearTimer(run) {
-      if (!run.timeout) return;
-      clearTimeout(run.timeout);
-      run.timeout = null;
+    function clearPopupTimer(run) {
+      clearTimeout(run.popupTimer);
+      run.popupTimer = null;
+    }
+
+    function waitForPopup(run, service) {
+      clearPopupTimer(run);
+      run.popupTimer = setTimeout(() => {
+        void fail(run, new Error(`The ${service} window didn’t open. Your browser may have blocked a popup from Hypeddit.`));
+      }, popupOpenTimeoutMs);
     }
 
     function releaseActive(run) {
@@ -92,7 +98,8 @@
     async function fail(run, error) {
       if (!run || run.finished) return;
       run.finished = true;
-      clearTimer(run);
+      clearTimeout(run.deadlineTimeout);
+      clearPopupTimer(run);
       releaseActive(run);
       const queuedIndex = queue.indexOf(run);
       if (queuedIndex >= 0) queue.splice(queuedIndex, 1);
@@ -124,6 +131,8 @@
       run.executing = true;
       run.spotifyPopupClosed = false;
       run.instagramPopupClosed = false;
+      run.spotifyPopupSeen = false;
+      run.popupCandidates.clear();
       try {
         const tab = await browser.tabs.get(run.rootTabId);
         rememberPage(run, tab.url);
@@ -132,11 +141,7 @@
         // navigating. Keep the run in its opening phase and wait for the next
         // supported completion event instead of treating that as a redirect.
         if (!isHypedditUrl(tab.url)) return;
-        clearTimer(run);
         run.phase = "waiting-for-download";
-        run.timeout = setTimeout(() => {
-          void fail(run, new Error("Firefox did not create the Hypeddit download in time."));
-        }, timeoutMs);
         await sendProgress(run, "processing", "Activating Hypeddit's final Download control…");
         const stored = await browser.storage.local.get("settings");
         const settings = stored.settings || {};
@@ -155,6 +160,7 @@
         if (mainFrameResult?.result?.phase === "instagram-opening") {
           run.phase = "instagram-opening";
           run.instagramUrl = instagramDestination(mainFrameResult.result.instagramUrl);
+          if (!run.instagramPopupClosed) waitForPopup(run, "Instagram");
           for (const tabId of run.instagramCandidates) {
             try {
               const candidate = await browser.tabs.get(tabId);
@@ -165,8 +171,8 @@
           return;
         }
         if (mainFrameResult?.result?.phase === "spotify-verification") {
-          clearTimer(run);
           run.phase = "spotify-verification";
+          if (!run.spotifyPopupSeen && !run.spotifyPopupClosed && run.popupCandidates.size === 0) waitForPopup(run, "Spotify");
           await sendProgress(run, "spotify-verification", "Complete Spotify verification in the popup. The Hypeddit tab remains open.");
           return;
         }
@@ -213,14 +219,14 @@
       const run = queue.shift();
       activeRun = run;
       run.phase = "opening";
+      run.deadlineTimeout = setTimeout(() => void fail(run, new Error("Download automation timed out after 30 seconds.")), timeoutMs);
       await sendProgress(run, "opening", `Opening ${run.service} in a muted background tab…`);
       try {
         const tab = await browser.tabs.create({ url: run.url, active: false });
+        if (run.finished) { await browser.tabs.remove(tab.id).catch(() => {}); return; }
         run.rootTabId = tab.id;
         await ownTab(run, tab);
-        run.timeout = setTimeout(() => {
-          void fail(run, new Error(`${run.service} did not finish opening a supported download page in time.`));
-        }, timeoutMs);
+        if (run.finished) return;
         if (tab.status === "complete") {
           if (run.service === "Dropbox" && isDropboxUrl(tab.url)) { run.phase = "waiting-for-download"; void invokeDropbox(run, tab.id); }
           else if (isHypedditUrl(tab.url)) void invokeRunner(run);
@@ -257,7 +263,9 @@
         destinationReady: false,
         instagramUrl: "",
         instagramCandidates: new Set(),
-        timeout: null,
+        popupCandidates: new Set(),
+        spotifyPopupSeen: false,
+        popupTimer: null,
         downloadId: null,
         filename: ""
       };
@@ -269,12 +277,20 @@
     }
 
     async function onTabCreated(tab) {
-      if (activeRun && (activeRun.executing || activeRun.phase === "instagram-opening") && Number.isInteger(tab?.id) && tab.id !== activeRun.rootTabId) {
+      if (activeRun && (activeRun.executing || activeRun.phase === "instagram-opening" || activeRun.phase === "spotify-verification") && Number.isInteger(tab?.id) && tab.id !== activeRun.rootTabId) {
         activeRun.instagramCandidates.add(tab.id);
+        if (/^(?:[^.]+\.)*spotify\.com$/i.test(hostnameOf(tab.url))) {
+          activeRun.spotifyPopupSeen = true;
+          if (activeRun.phase === "spotify-verification") clearPopupTimer(activeRun);
+        }
         if (activeRun.instagramUrl && instagramDestination(tab.url) === activeRun.instagramUrl) void closeInstagramPopup(activeRun, tab.id);
       }
       const run = runsByTabId.get(tab?.openerTabId);
       if (!run || run.finished) return;
+      if (tab.openerTabId === run.rootTabId && (run.executing || run.phase === "spotify-verification")) {
+        run.popupCandidates.add(tab.id);
+        if (run.phase === "spotify-verification") { run.spotifyPopupSeen = true; clearPopupTimer(run); }
+      }
       await ownTab(run, tab);
       if (/^(?:www\.)?instagram\.com$/i.test(hostnameOf(tab.url))) void closeInstagramPopup(run, tab.id);
       if (tab.status === "complete" && isDropboxUrl(tab.url) && run.phase === "waiting-for-download") void invokeDropbox(run, tab.id);
@@ -283,6 +299,7 @@
     async function closeInstagramPopup(run, tabId) {
       if (run.instagramPopupClosed || !run.executing && run.phase !== "instagram-opening") return;
       run.instagramPopupClosed = true;
+      clearPopupTimer(run);
       run.instagramCompleted += 1;
       run.instagramUrl = "";
       run.instagramCandidates.clear();
@@ -301,6 +318,8 @@
         const url = new URL(details.url);
         if (!/^(?:www\.)?hypeddit\.com$/i.test(url.hostname) || url.pathname !== "/spotify_callback") return;
       } catch (_) { return; }
+      run.spotifyPopupSeen = true;
+      clearPopupTimer(run);
       run.spotifyPopupIds.add(details.tabId);
       run.tabIds.add(details.tabId);
       runsByTabId.set(details.tabId, run);
@@ -308,6 +327,10 @@
 
     function onTabUpdated(tabId, changeInfo, tab) {
       const currentUrl = changeInfo?.url || tab?.url || "";
+      if (activeRun?.instagramCandidates.has(tabId) && /^(?:[^.]+\.)*spotify\.com$/i.test(hostnameOf(currentUrl))) {
+        activeRun.spotifyPopupSeen = true;
+        if (activeRun.phase === "spotify-verification") clearPopupTimer(activeRun);
+      }
       if (activeRun?.instagramCandidates.has(tabId) && activeRun.instagramUrl && instagramDestination(currentUrl) === activeRun.instagramUrl) {
         void closeInstagramPopup(activeRun, tabId);
       }
@@ -346,14 +369,15 @@
         }
       }
       if (!run.closing && tabId === run.rootTabId && run.phase !== "downloading") {
-        void fail(run, new Error("The Hypeddit tab was closed before the download started."));
+        void fail(run, new Error("Download tab was closed prematurely."));
       }
     }
 
     async function finishLink(run, url) {
       if (run.finished || run.phase !== "waiting-for-download") return;
       run.finished = true;
-      clearTimer(run);
+      clearTimeout(run.deadlineTimeout);
+      clearPopupTimer(run);
       releaseActive(run);
       runsByRunId.delete(run.runId);
       runsByTabId.delete(run.rootTabId);
@@ -366,7 +390,8 @@
     async function onDownloadCreated(download) {
       const run = activeRun;
       if (!downloadMatches(run, download)) return false;
-      clearTimer(run);
+      clearTimeout(run.deadlineTimeout);
+      clearPopupTimer(run);
       run.phase = "downloading";
       run.downloadId = download.id;
       run.filename = filenameOf(download);

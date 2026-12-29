@@ -7,7 +7,7 @@ const vm = require("node:vm");
 const source = fs.readFileSync(path.join(__dirname, "..", "hypeddit-download-manager.js"), "utf8");
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-function harness({ spotify = false, instagram = false } = {}) {
+function harness({ spotify = false, instagram = false, popupOpenTimeoutMs = 5000 } = {}) {
   const messages = [];
   const tabs = new Map();
   const created = [];
@@ -49,7 +49,7 @@ function harness({ spotify = false, instagram = false } = {}) {
   };
   const context = { browser, URL, clearTimeout, setTimeout };
   vm.runInNewContext(source, context);
-  const manager = context.HypedditDownloadManager.create(browser, { timeoutMs: 5000 });
+  const manager = context.HypedditDownloadManager.create(browser, { timeoutMs: 5000, popupOpenTimeoutMs });
   return { browser, manager, messages, tabs, created, muted, removed };
 }
 
@@ -285,4 +285,43 @@ test("handles Dropbox opened in an owned child tab", async () => {
   assert.ok(mock.messages.some((message) => message.message.includes("Starting the Dropbox")));
   await mock.manager.onDownloadCreated({ id: 72, referrer: child.url, state: "complete" });
   assert.deepEqual(mock.removed.sort((a, b) => a - b), [root.id, child.id]);
+});
+
+for (const [kind, message] of [
+  ["instagram", "The Instagram window didn’t open. Your browser may have blocked a popup from Hypeddit."],
+  ["spotify", "The Spotify window didn’t open. Your browser may have blocked a popup from Hypeddit."]
+]) {
+  test(`fails after the expected Hypeddit ${kind} popup does not open`, async () => {
+    const mock = harness({ [kind]: true, popupOpenTimeoutMs: 20 });
+    await mock.manager.start({ runId: kind, url: "https://hypeddit.com/a/gate" });
+    await flush();
+    await completeRootLoad(mock);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.ok(mock.messages.some((entry) => entry.state === "failed" && entry.message === message));
+    assert.ok(mock.removed.includes(mock.created[0].id));
+  });
+}
+
+test("does not fail Spotify verification when the popup opens and remains open", async () => {
+  const mock = harness({ spotify: true, popupOpenTimeoutMs: 20 });
+  await mock.manager.start({ runId: "spotify-open", url: "https://hypeddit.com/a/gate" });
+  await flush();
+  await completeRootLoad(mock);
+  const popup = { id: 99, url: "https://accounts.spotify.com/authorize", status: "complete" };
+  mock.tabs.set(popup.id, popup);
+  await mock.manager.onTabCreated(popup);
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(mock.messages.some((entry) => entry.state === "failed"), false);
+  mock.manager.onTabRemoved(mock.created[0].id);
+  await flush();
+});
+
+test("reports premature closure during Spotify verification", async () => {
+  const mock = harness({ spotify: true });
+  await mock.manager.start({ runId: "deadline", url: "https://hypeddit.com/a/spotify" });
+  await flush();
+  await completeRootLoad(mock);
+  mock.manager.onTabRemoved(mock.created[0].id);
+  await flush();
+  assert.ok(mock.messages.some((entry) => entry.state === "failed" && entry.message === "Download tab was closed prematurely."));
 });
