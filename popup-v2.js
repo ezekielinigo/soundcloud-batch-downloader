@@ -28,6 +28,7 @@ const BANDCAMP_ORIGINS = [
   "https://bandcamp.com/*",
   "https://*.bandcamp.com/*"
 ];
+const GATERUSH_ORIGINS = ["https://gaterush.me/*", "https://www.gaterush.me/*", "http://gaterush.me/*", "http://www.gaterush.me/*"];
 const DROPLOUD_ORIGINS = ["https://droploud.com/*"];
 const DROPBOX_ORIGINS = ["https://www.dropbox.com/*"];
 const HYPEDDIT_ORIGINS = [
@@ -337,6 +338,17 @@ function render(results) {
         downloadList.append(pill);
         return;
       }
+      if (log.label === "Gaterush") {
+        const runId = runIdFor("gaterush", index, logIndex);
+        const pill = document.createElement("button");
+        pill.type = "button";
+        pill.dataset.runId = runId;
+        pill.dataset.gaterushUrl = log.url;
+        downloadButtonsByRunId.set(runId, pill);
+        applyDownloadRunState(runId);
+        downloadList.append(pill);
+        return;
+      }
       if (log.label === "Droploud") {
         const runId = runIdFor("droploud", index, logIndex);
         const pill = document.createElement("button");
@@ -402,8 +414,8 @@ function render(results) {
 reportBody.addEventListener("click", async (event) => {
   const pill = event.target.closest("button.pill--download");
   if (!pill || pill.disabled) return;
-  const { runId, bandcampUrl, soundcloudTrackUrl, hypedditUrl, dropboxUrl, droploudUrl } = pill.dataset;
-  if (!runId || (!bandcampUrl && !soundcloudTrackUrl && !hypedditUrl && !dropboxUrl && !droploudUrl)) return;
+  const { runId, bandcampUrl, soundcloudTrackUrl, hypedditUrl, dropboxUrl, droploudUrl, gaterushUrl } = pill.dataset;
+  if (!runId || (!bandcampUrl && !soundcloudTrackUrl && !hypedditUrl && !dropboxUrl && !droploudUrl && !gaterushUrl)) return;
 
   if (soundcloudTrackUrl) {
     downloadRunStates.set(runId, { state: "opening", message: "Opening SoundCloud in a background tab…" });
@@ -418,9 +430,9 @@ reportBody.addEventListener("click", async (event) => {
     return;
   }
 
-  if (hypedditUrl || dropboxUrl || droploudUrl) {
-    const service = droploudUrl ? "Droploud" : dropboxUrl ? "Dropbox" : "Hypeddit";
-    const origins = droploudUrl ? DROPLOUD_ORIGINS : dropboxUrl ? DROPBOX_ORIGINS : [...HYPEDDIT_ORIGINS, ...DROPBOX_ORIGINS];
+  if (hypedditUrl || dropboxUrl || droploudUrl || gaterushUrl) {
+    const service = gaterushUrl ? "Gaterush" : droploudUrl ? "Droploud" : dropboxUrl ? "Dropbox" : "Hypeddit";
+    const origins = gaterushUrl ? GATERUSH_ORIGINS : droploudUrl ? DROPLOUD_ORIGINS : dropboxUrl ? DROPBOX_ORIGINS : [...HYPEDDIT_ORIGINS, ...DROPBOX_ORIGINS];
     const permissionRequest = browser.permissions.request({ origins });
     downloadRunStates.set(runId, { state: "queued", message: `Requesting ${service} access…` });
     applyDownloadRunState(runId);
@@ -428,7 +440,7 @@ reportBody.addEventListener("click", async (event) => {
       if (!(await permissionRequest)) {
         throw new Error(`${service} access was not granted. Click the Download pill again and allow access when Firefox asks.`);
       }
-      const result = await browser.runtime.sendMessage({ type: droploudUrl ? "startDroploudDownload" : dropboxUrl ? "startDropboxDownload" : "startHypedditDownload", runId, url: droploudUrl || dropboxUrl || hypedditUrl });
+      const result = await browser.runtime.sendMessage({ type: gaterushUrl ? "startGaterushDownload" : droploudUrl ? "startDroploudDownload" : dropboxUrl ? "startDropboxDownload" : "startHypedditDownload", runId, url: gaterushUrl || droploudUrl || dropboxUrl || hypedditUrl });
       if (result?.duplicate) return;
       if (!result?.started) throw new Error(`${service} download did not start.`);
     } catch (error) {
@@ -457,7 +469,7 @@ reportBody.addEventListener("click", async (event) => {
 });
 
 browser.runtime.onMessage.addListener((message) => {
-  if (!["bandcampDownloadProgress", "soundcloudDownloadProgress", "hypedditDownloadProgress", "droploudDownloadProgress"].includes(message?.type) || typeof message.runId !== "string") return undefined;
+  if (!["bandcampDownloadProgress", "soundcloudDownloadProgress", "hypedditDownloadProgress", "droploudDownloadProgress", "gaterushDownloadProgress"].includes(message?.type) || typeof message.runId !== "string") return undefined;
   if (message.type === "hypedditDownloadProgress" && message.state === "failed" && message.message?.startsWith("Enter your name and email in Hypeddit settings")) {
     settingsDetails.open = true;
     showSettingsStatus(message.message, { error: true });

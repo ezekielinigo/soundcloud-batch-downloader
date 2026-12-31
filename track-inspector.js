@@ -2,6 +2,7 @@
   const ICON_CLASSES = Object.freeze({
     soundcloud: "fa-brands fa-soundcloud",
     droploud: "fa-solid fa-d",
+    gaterush: "fa-solid fa-g",
     hypeddit: "fa-solid fa-h",
     pumpyoursound: "fa-solid fa-p",
     dropbox: "fa-brands fa-dropbox",
@@ -17,6 +18,7 @@
     dropbox: /https?:\/\/www\.dropbox\.com\/[^\s"'<>()\\]+/ig,
     bandcamp: /https?:\/\/[a-z0-9-]+\.bandcamp\.com\/(?:track|album)\/[^/?#\s"'<>()\\]+(?=$|[?#\s"'<>()\[\]{}.,;!])/ig,
     hypeddit: /https?:\/\/(?:www\.)?hypeddit\.com\/[^/?#\s"'<>()\\]+(?:\/[^/?#\s"'<>()\\]+)?(?=$|[?#\s"'<>()\[\]{}.,;!])/ig,
+    gaterush: /https?:\/\/(?:www\.)?gaterush\.me\/[^\s"'<>()\\]+/ig,
     droploud: /https?:\/\/droploud\.com\/(?:track|gate)\/[^/?#\s"'<>()\\]+(?=$|[?#\s"'<>()\[\]{}.,;!])/ig,
     pumpyoursound: /(?:https?:)?\/\/(?:www\.)?pumpyoursound\.com\/[^\s"'<>()]*/ig
   };
@@ -237,6 +239,9 @@
     });
     const hypeddit = linksMatching(content, linkPatterns.hypeddit, isHypedditUrl);
     const droploud = linksMatching(content, linkPatterns.droploud, isDroploudUrl);
+    const gaterush = [...new Set((content.replace(/\\\//g, "/").match(linkPatterns.gaterush) || []).map(decodeHtml).map((url) => url.replace(/[.,;!?]+$/, "")))].filter( (value) => {
+      try { const url = new URL(value); return /^(?:https?:)$/.test(url.protocol) && /^(?:www\.)?gaterush\.me$/i.test(url.hostname) && url.pathname !== "/"; } catch (_) { return false; }
+    });
     const pumpyoursound = uniqueLinks(content, linkPatterns.pumpyoursound);
     const logs = [];
     let soundcloudDownload = track.url;
@@ -247,6 +252,7 @@
     for (const url of dropbox) logs.push({ label: "Dropbox", iconClass: ICON_CLASSES.dropbox, url });
     for (const url of hypeddit) logs.push({ label: "Hypeddit", iconClass: ICON_CLASSES.hypeddit, url });
     for (const url of droploud) logs.push({ label: "Droploud", iconClass: ICON_CLASSES.droploud, url });
+    for (const url of gaterush) logs.push({ label: "Gaterush", iconClass: ICON_CLASSES.gaterush, url });
     for (const url of pumpyoursound) logs.push({ label: "Pumpyoursound", iconClass: ICON_CLASSES.pumpyoursound, url });
     const bandcampRelease = firstBandcampRelease(bandcamp);
     if (bandcampRelease) logs.push(await classifyBandcamp(bandcampRelease, track.title));

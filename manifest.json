@@ -15,7 +15,11 @@
     "https://hypeddit.com/*",
     "https://www.hypeddit.com/*",
     "https://www.dropbox.com/*",
-    "https://droploud.com/*"
+    "https://droploud.com/*",
+    "https://gaterush.me/*",
+    "http://gaterush.me/*",
+    "http://www.gaterush.me/*",
+    "https://www.gaterush.me/*"
   ],
   "action": {
     "default_title": "Open SoundCloud Playlist Report"

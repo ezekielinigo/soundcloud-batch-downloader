@@ -6,6 +6,13 @@
     } catch (_) { return false; }
   }
 
+  function isGaterushUrl(value) {
+    try {
+      const url = new URL(value);
+      return /^(?:https?:)$/.test(url.protocol) && /^(?:www\.)?gaterush\.me$/i.test(url.hostname) && url.pathname !== "/";
+    } catch (_) { return false; }
+  }
+
   function samePage(left, right) {
     try {
       const a = new URL(left);
@@ -25,6 +32,10 @@
   }
 
   function create(browser, options = {}) {
+    const gaterush = options.service === "gaterush";
+    const service = gaterush ? "Gaterush" : "Droploud";
+    const prefix = gaterush ? "gaterush" : "droploud";
+    const supportedUrl = gaterush ? isGaterushUrl : isDroploudUrl;
     const popupOpenTimeout = options.popupOpenTimeoutMs ?? 5000;
     const deadlineTimeout = options.deadlineTimeoutMs ?? 30000;
     const pollMs = options.pollMs ?? 400;
@@ -37,7 +48,7 @@
     let token = 0;
 
     async function progress(run, state, message = "") {
-      try { await browser.runtime.sendMessage({ type: "droploudDownloadProgress", runId: run.runId, state, message }); } catch (_) { /* sidebar closed */ }
+      try { await browser.runtime.sendMessage({ type: `${prefix}DownloadProgress`, runId: run.runId, state, message }); } catch (_) { /* sidebar closed */ }
     }
 
     function release(run) {
@@ -81,22 +92,22 @@
       run.executing = true;
       try {
         const tab = await browser.tabs.get(run.rootTabId);
-        if (!isDroploudUrl(tab.url)) return;
+        if (!supportedUrl(tab.url)) return;
         run.pageUrls.add(tab.url);
         run.phase = "processing";
         const settings = await globalThis.ExtensionSettings.readSettings(browser);
         run.settings = settings;
-        await progress(run, "processing", "Processing the Droploud gate…");
-        await browser.scripting.executeScript({ target: { tabId: run.rootTabId }, files: ["settings.js", "droploud-download-runner.js"] });
+        await progress(run, "processing", `Processing the ${service} gate…`);
+        await browser.scripting.executeScript({ target: { tabId: run.rootTabId }, files: ["settings.js", gaterush ? "gaterush-download-runner.js" : "droploud-download-runner.js"] });
         const result = await browser.scripting.executeScript({
           target: { tabId: run.rootTabId },
-          func: (settings) => globalThis.DroploudDownloadRunner.run(settings),
-          args: [{ gateEmail: typeof settings.gateEmail === "string" ? settings.gateEmail : "", gateComment: typeof settings.gateComment === "string" ? settings.gateComment : "" }]
+          func: (settings, useGaterush) => (useGaterush ? globalThis.GaterushDownloadRunner : globalThis.DroploudDownloadRunner).run(settings),
+          args: [{ gateName: typeof settings.gateName === "string" ? settings.gateName : "", gateEmail: typeof settings.gateEmail === "string" ? settings.gateEmail : "", gateComment: typeof settings.gateComment === "string" ? settings.gateComment : "" }, gaterush]
         });
         if (run.finished || run.phase === "downloading") return;
         const main = result.find((entry) => entry.frameId === 0) || result[0];
         if (main?.error) throw new Error(main.error.message || String(main.error));
-        if (main?.result?.phase !== "clicked" || run.phase !== "waiting-for-download") throw new Error("Droploud automation returned an invalid response.");
+        if (main?.result?.phase !== "clicked" || run.phase !== "waiting-for-download") throw new Error(`${service} automation returned an invalid response.`);
       } catch (error) {
         if (!run.finished && run.phase !== "downloading") await fail(run, error);
       } finally {
@@ -110,7 +121,7 @@
       active = run;
       run.phase = "opening";
       run.deadlineTimer = setTimeout(() => void fail(run, "Download automation timed out after 30 seconds."), deadlineTimeout);
-      await progress(run, "opening", "Opening Droploud in a background tab…");
+      await progress(run, "opening", `Opening ${service} in a background tab…`);
       try {
         const tab = await browser.tabs.create({ url: run.url, active: false });
         if (run.finished) { await browser.tabs.remove(tab.id).catch(() => {}); return; }
@@ -118,27 +129,27 @@
         runsByTab.set(tab.id, run);
         try { await browser.tabs.update(tab.id, { muted: true }); } catch (_) { /* tab may have closed */ }
         const current = await browser.tabs.get(tab.id);
-        if (current.status === "complete" && isDroploudUrl(current.url)) void invokeRunner(run);
+        if (current.status === "complete" && supportedUrl(current.url)) void invokeRunner(run);
       } catch (error) { await fail(run, error); }
     }
 
     async function start(message) {
       const runId = typeof message?.runId === "string" ? message.runId : "";
-      if (!runId) throw new Error("The Droploud download request is missing its report item.");
-      if (!isDroploudUrl(message?.url)) throw new Error("The requested Droploud URL is not supported.");
+      if (!runId) throw new Error(`The ${service} download request is missing its report item.`);
+      if (!supportedUrl(message?.url)) throw new Error(`The requested ${service} URL is not supported.`);
       if (runsById.has(runId)) return { started: false, duplicate: true };
       const run = { runId, url: message.url, rootTabId: null, pageUrls: new Set([message.url]), phase: "queued", finished: false, executing: false, pending: null, settings: {} };
       runsById.set(runId, run);
       queue.push(run);
-      await progress(run, "queued", "Queued for Droploud download.");
+      await progress(run, "queued", `Queued for ${service} download.`);
       void pump();
       return { started: true, queued: active !== run };
     }
 
     function onMessage(message, sender) {
       const run = runsByTab.get(sender?.tab?.id);
-      if (!run || run.finished) return { ok: false, error: "This Droploud run is no longer active." };
-      if (message.type === "droploudPopupActing") {
+      if (!run || run.finished) return { ok: false, error: `This ${service} run is no longer active.` };
+      if (message.type === `${prefix}PopupActing`) {
         const pending = run.pending;
         if (!pending || pending.tabId !== sender.tab.id || pending.token !== message.token || pending.kind !== message.kind) return { ok: false, error: "Unexpected SoundCloud popup." };
         if (pending.claimUntil && Date.now() < pending.claimUntil) return { ok: false, error: "The popup action is already in progress." };
@@ -148,32 +159,32 @@
         if (pending.kind === "connect") pending.acted = true;
         return { ok: true };
       }
-      if (sender.tab.id !== run.rootTabId) return { ok: false, error: "Unexpected Droploud sender." };
-      if (message.type === "droploudProgress") {
-        void progress(run, "processing", typeof message.message === "string" ? message.message : "Processing the Droploud gate…");
+      if (sender.tab.id !== run.rootTabId) return { ok: false, error: `Unexpected ${service} sender.` };
+      if (message.type === `${prefix}Progress`) {
+        void progress(run, "processing", typeof message.message === "string" ? message.message : `Processing the ${service} gate…`);
         return { ok: true };
       }
-      if (message.type === "droploudWaitingForDownload") {
+      if (message.type === `${prefix}WaitingForDownload`) {
         run.phase = "waiting-for-download";
-        void progress(run, "processing", "Waiting for Firefox to start the Droploud download…");
+        void progress(run, "processing", `Waiting for Firefox to start the ${service} download…`);
         return { ok: true };
       }
-      if (message.type === "droploudExpectPopup") {
-        if (!['instagram', 'connect', 'repost'].includes(message.kind)) return { ok: false, error: "Unknown Droploud popup type." };
-        if (run.pending) return { ok: false, error: "A Droploud popup is already being handled." };
+      if (message.type === `${prefix}ExpectPopup`) {
+        if (!['instagram', 'connect', 'repost'].includes(message.kind)) return { ok: false, error: `Unknown ${service} popup type.` };
+        if (run.pending) return { ok: false, error: `A ${service} popup is already being handled.` };
         const pending = { token: ++token, kind: message.kind, candidates: new Map(), tabId: null, acted: false, settled: false, handling: false };
         pending.promise = new Promise((resolve) => { pending.resolve = resolve; });
         run.pending = pending;
         pending.openTimer = setTimeout(() => {
-          const service = pending.kind === "instagram" ? "Instagram" : "SoundCloud";
-          void fail(run, `The ${service} window didn’t open. Your browser may have blocked a popup from Droploud.`);
+          const popupService = pending.kind === "instagram" ? "Instagram" : "SoundCloud";
+          void fail(run, `The ${popupService} window didn’t open. Your browser may have blocked a popup from ${service}.`);
         }, popupOpenTimeout);
         if (message.kind === "connect") void progress(run, "processing", "Connecting SoundCloud; sign in in the popup if needed…");
         return { ok: true, token: pending.token };
       }
-      if (message.type === "droploudWaitForPopup") {
+      if (message.type === `${prefix}WaitForPopup`) {
         const pending = run.pending;
-        if (!pending || pending.token !== message.token) return { ok: false, error: "The Droploud popup is no longer available." };
+        if (!pending || pending.token !== message.token) return { ok: false, error: `The ${service} popup is no longer available.` };
         return pending.promise.then(async (result) => {
           if (!result.ok && run.pending === pending) {
             if (pending.kind === "repost" && pending.acted) runsByTab.delete(pending.tabId);
@@ -195,7 +206,7 @@
           if (!isHost(tab.url, /^(?:[^.]+\.)*soundcloud\.com$/i)) { await new Promise((resolve) => setTimeout(resolve, pollMs)); continue; }
           const results = await browser.scripting.executeScript({
             target: { tabId, allFrames: true },
-            func: async (kind, token, waitForConfirmation) => {
+            func: async (kind, token, waitForConfirmation, messagePrefix) => {
               if (!/^(?:[^.]+\.)*soundcloud\.com$/i.test(location.hostname) || location.protocol !== "https:") return null;
               const visible = (button) => {
                 if (!button || button.disabled || button.getAttribute("aria-disabled") === "true") return false;
@@ -210,13 +221,13 @@
               const selector = kind === "connect" ? "button#submit_approval[type='submit']" : "button[aria-label='Repost']";
               const button = [...document.querySelectorAll(selector)].find(visible);
               if (!button || (kind === "connect" && !/^allow$/i.test(button.textContent.trim()))) return null;
-              const result = await browser.runtime.sendMessage({ type: "droploudPopupActing", kind, token });
+              const result = await browser.runtime.sendMessage({ type: `${messagePrefix}PopupActing`, kind, token });
               if (!result?.ok || !button.isConnected || !visible(button)) return null;
               if (kind === "repost" && button.getAttribute("aria-label") !== "Repost") return null;
               button.click();
               return "clicked";
             },
-            args: [pending.kind, pending.token, pending.kind === "repost" && Date.now() < (pending.claimUntil || 0)]
+            args: [pending.kind, pending.token, pending.kind === "repost" && Date.now() < (pending.claimUntil || 0), prefix]
           });
           if (pending.kind === "repost" && results.some((entry) => entry.result === "clicked")) pending.acted = true;
           if (pending.kind === "repost" && results.some((entry) => entry.result === "confirmed")) {
@@ -234,7 +245,7 @@
             await browser.tabs.get(tabId);
             setTimeout(() => { void handleSoundcloudPopup(run, pending, tabId); }, pollMs);
           } catch (_) {
-            if (pending.kind === "connect") completePending(run, { ok: true });
+            if (pending.kind === "connect") completePending(run, !gaterush || pending.acted ? { ok: true } : { ok: false, error: "The SoundCloud popup closed before authorization." });
             else completePending(run, { ok: false, error: "The SoundCloud popup closed before the repost was confirmed." });
           }
         }
@@ -280,7 +291,7 @@
     function onTabUpdated(tabId, changeInfo, tab) {
       const run = runsByTab.get(tabId);
       if (run && !run.finished && tabId === run.rootTabId) {
-        if (isDroploudUrl(changeInfo.url || tab?.url)) run.pageUrls.add(changeInfo.url || tab.url);
+        if (supportedUrl(changeInfo.url || tab?.url)) run.pageUrls.add(changeInfo.url || tab.url);
         if (run.phase === "opening" && changeInfo.status === "complete") void invokeRunner(run);
       }
       const current = active;
@@ -298,7 +309,7 @@
       }
       const pending = run.pending;
       if (pending?.tabId === tabId && !pending.settled) {
-        completePending(run, pending.kind === "connect" ? { ok: true } : { ok: false, error: "The SoundCloud popup closed before the repost was confirmed." });
+        completePending(run, pending.kind === "connect" ? (!gaterush || pending.acted ? { ok: true } : { ok: false, error: "The SoundCloud popup closed before authorization." }) : { ok: false, error: "The SoundCloud popup closed before the repost was confirmed." });
       }
     }
 
@@ -310,7 +321,7 @@
       let matchesOrigin = false;
       try {
         const referrer = new URL(download.referrer);
-        matchesOrigin = referrer.protocol === "https:" && referrer.hostname === "droploud.com"
+        matchesOrigin = (gaterush ? /^(?:https?:)$/.test(referrer.protocol) : referrer.protocol === "https:") && (gaterush ? /^(?:www\.)?gaterush\.me$/i.test(referrer.hostname) : referrer.hostname === "droploud.com")
           && referrer.pathname === "/" && !referrer.search;
       } catch (_) { /* no referrer */ }
       if (!matchesPage && !matchesOrigin) return false;
@@ -344,7 +355,7 @@
       if (!run || run.finished) return false;
       if (delta.filename?.current) run.filename = filename({ filename: delta.filename.current });
       if (delta.state?.current === "complete") await finishDownload(run, "finished", run.filename || "Download complete.");
-      else if (delta.state?.current === "interrupted" || delta.error?.current) await finishDownload(run, "failed", delta.error?.current || "The Droploud download was interrupted.");
+      else if (delta.state?.current === "interrupted" || delta.error?.current) await finishDownload(run, "failed", delta.error?.current || `The ${service} download was interrupted.`);
       else return false;
       return true;
     }
@@ -353,4 +364,5 @@
   }
 
   globalThis.DroploudDownloadManager = Object.freeze({ create, isDroploudUrl });
+  globalThis.GaterushDownloadManager = Object.freeze({ create: (browser, options = {}) => create(browser, { ...options, service: "gaterush" }), isGaterushUrl });
 })();
