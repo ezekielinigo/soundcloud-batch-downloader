@@ -47,7 +47,6 @@ test("accepts canonical Hypeddit gate URLs and rejects unsafe alternatives", () 
   ]) assert.equal(runner.isSupportedPage(url), true, url);
 
   for (const url of [
-    "http://hypeddit.com/artist/release",
     "https://example.com/artist/release",
     "https://hypeddit.com/one/two/three",
     "not a url"

@@ -83,6 +83,7 @@ function harness(steps, settings = {}) {
   const document = { querySelector: () => stage, querySelectorAll: () => [] };
   const context = { browser, document, HTMLInputElement: Input, Event: class { constructor(type) { this.type = type; } }, location: { href: "https://droploud.com/track/example" }, URL, getComputedStyle: () => ({ visibility: "visible" }), setTimeout: (fn) => setTimeout(fn, 0), Date };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "settings.js"), "utf8"), context);
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "gate-page-actions.js"), "utf8"), context);
   vm.runInNewContext(source, context);
   return { run: () => context.DroploudDownloadRunner.run(settings), events, email, comment, consent };
 }

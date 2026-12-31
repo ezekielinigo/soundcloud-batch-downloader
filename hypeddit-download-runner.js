@@ -5,7 +5,7 @@
   function isSupportedPage(value = location.href) {
     try {
       const url = new URL(value);
-      return url.protocol === "https:"
+      return /^(?:https?:)$/.test(url.protocol)
         && /^(?:www\.)?hypeddit\.com$/i.test(url.hostname)
         && /^\/[^/]+(?:\/[^/]+)?\/?$/.test(url.pathname);
     } catch (_) {

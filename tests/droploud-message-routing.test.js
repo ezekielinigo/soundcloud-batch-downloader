@@ -14,7 +14,8 @@ test("Droploud messages return a Firefox-compatible promise with the manager res
   const sender = { tab: { id: 123 } };
   const context = {
     browser: { runtime: { onMessage: { addListener(fn) { listener = fn; } } } },
-    droploudDownloads: { onMessage(message, actualSender) {
+    gateDownloads: { onMessage(service, message, actualSender) {
+      assert.equal(service, "droploud");
       assert.equal(actualSender, sender);
       return message.type === "droploudWaitForPopup" ? Promise.resolve({ ok: true, token: 42 }) : { ok: true };
     } }

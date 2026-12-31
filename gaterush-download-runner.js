@@ -1,6 +1,6 @@
 (() => {
   const TIMEOUT_MS = 30000;
-  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const { text, setInput, waitUntil } = globalThis.GatePageActions;
   const visible = (element) => {
     if (!element || element.hidden || element.closest('[hidden], [aria-hidden="true"]')) return false;
     const rect = element.getBoundingClientRect();
@@ -9,7 +9,6 @@
   };
   const enabled = (element) => visible(element) && !element.disabled && element.getAttribute("aria-disabled") !== "true";
   const firstVisible = (selector) => [...document.querySelectorAll(selector)].find(visible);
-  const text = (element) => (element?.textContent || "").replace(/\s+/g, " ").trim();
 
   function currentStep() {
     const download = firstVisible("button#download.ready");
@@ -24,23 +23,7 @@
     return null;
   }
 
-  function setInput(input, value) {
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-    if (setter) setter.call(input, value);
-    else input.value = value;
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    input.dispatchEvent(new Event("change", { bubbles: true }));
-  }
-
-  async function waitFor(predicate, error) {
-    const deadline = Date.now() + TIMEOUT_MS;
-    while (Date.now() < deadline) {
-      const result = predicate();
-      if (result) return result;
-      await sleep(200);
-    }
-    throw new Error(error);
-  }
+  const waitFor = (predicate, error) => waitUntil(predicate, TIMEOUT_MS, error);
 
   async function notify(type, fields = {}) {
     const result = await browser.runtime.sendMessage({ type: `gaterush${type}`, ...fields });

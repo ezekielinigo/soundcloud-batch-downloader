@@ -49,6 +49,7 @@ function harness({ spotify = false, instagram = false, popupOpenTimeoutMs = 5000
   };
   const context = { browser, URL, clearTimeout, setTimeout };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "settings.js"), "utf8"), context);
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "gate-run-lifecycle.js"), "utf8"), context);
   vm.runInNewContext(source, context);
   const manager = context.HypedditDownloadManager.create(browser, { timeoutMs: 5000, popupOpenTimeoutMs });
   return { browser, manager, messages, tabs, created, muted, removed };
@@ -65,7 +66,7 @@ test("validates supported Hypeddit URLs", () => {
   const { manager } = harness();
   assert.equal(manager.isHypedditUrl("https://hypeddit.com/artist/release"), true);
   assert.equal(manager.isHypedditUrl("https://www.hypeddit.com/track/abc"), true);
-  assert.equal(manager.isHypedditUrl("http://hypeddit.com/artist/release"), false);
+  assert.equal(manager.isHypedditUrl("http://hypeddit.com/artist/release"), true);
   assert.equal(manager.isHypedditUrl("https://hypeddit.com/a/b/c"), false);
   assert.equal(manager.isHypedditUrl("https://example.com/a/b"), false);
 });

@@ -27,13 +27,9 @@
     return value.replace(/&amp;/gi, "&").replace(/&#x2F;/gi, "/").replace(/&quot;/gi, '"');
   }
 
-  function secureUrl(url) {
-    return url.replace(/^http:\/\//i, "https://");
-  }
-
   function uniqueLinks(html, pattern) {
     const normalized = html.replace(/\\\//g, "/");
-    return [...new Set((normalized.match(pattern) || []).map(decodeHtml).map(secureUrl).map((url) => url.replace(/[.,;!?]+$/, "")))];
+    return [...new Set((normalized.match(pattern) || []).map(decodeHtml).map((url) => url.replace(/[.,;!?]+$/, "")))];
   }
 
   function linksMatching(html, pattern, validator) {
@@ -46,7 +42,7 @@
     const links = [];
     for (const match of normalized.matchAll(hrefPattern)) {
       const url = decodeHtml(match[2]).trim();
-      if (/^https?:\/\//i.test(url)) links.push(secureUrl(url));
+      if (/^https?:\/\//i.test(url)) links.push(url);
     }
     return [...new Set(links)];
   }
@@ -54,7 +50,7 @@
   function isBandcampReleaseUrl(url) {
     try {
       const parsed = new URL(url);
-      return parsed.protocol === "https:"
+      return /^(?:https?:)$/.test(parsed.protocol)
         && /^[^.]+\.bandcamp\.com$/i.test(parsed.hostname)
         && /^\/(track|album)\/[^/]+\/?$/i.test(parsed.pathname);
     } catch (_) { return false; }
@@ -63,7 +59,7 @@
   function isHypedditUrl(url) {
     try {
       const parsed = new URL(url);
-      return parsed.protocol === "https:"
+      return /^(?:https?:)$/.test(parsed.protocol)
         && /^(?:www\.)?hypeddit\.com$/i.test(parsed.hostname)
         && /^\/[^/]+(?:\/[^/]+)?\/?$/.test(parsed.pathname);
     } catch (_) { return false; }
@@ -72,7 +68,7 @@
   function isDroploudUrl(url) {
     try {
       const parsed = new URL(url);
-      return parsed.protocol === "https:"
+      return /^(?:https?:)$/.test(parsed.protocol)
         && parsed.hostname === "droploud.com"
         && /^\/(?:track|gate)\/[^/]+\/?$/i.test(parsed.pathname);
     } catch (_) { return false; }
@@ -235,7 +231,7 @@
       ...uniqueLinks(content, linkPatterns.bandcamp)
     ])];
     const dropbox = linksMatching(content, linkPatterns.dropbox, (value) => {
-      try { const url = new URL(value); return url.protocol === "https:" && url.hostname === "www.dropbox.com"; } catch (_) { return false; }
+      try { const url = new URL(value); return /^(?:https?:)$/.test(url.protocol) && url.hostname === "www.dropbox.com"; } catch (_) { return false; }
     });
     const hypeddit = linksMatching(content, linkPatterns.hypeddit, isHypedditUrl);
     const droploud = linksMatching(content, linkPatterns.droploud, isDroploudUrl);

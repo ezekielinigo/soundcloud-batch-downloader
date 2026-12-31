@@ -12,9 +12,7 @@ const bandcampRunsByTabId = new Map();
 const activeBandcampRunIds = new Map();
 const soundcloudRunsByTabId = new Map();
 const activeSoundcloudRunIds = new Map();
-const hypedditDownloads = globalThis.HypedditDownloadManager.create(browser, { timeoutMs: DOWNLOAD_START_TIMEOUT_MS });
-const droploudDownloads = globalThis.DroploudDownloadManager.create(browser);
-const gaterushDownloads = globalThis.GaterushDownloadManager.create(browser);
+const gateDownloads = globalThis.GateDownloadManager.create(browser, { deadlineTimeoutMs: DOWNLOAD_START_TIMEOUT_MS });
 
 browser.action.onClicked.addListener(() => browser.sidebarAction.open());
 
@@ -82,26 +80,22 @@ browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
 });
 
 browser.tabs.onCreated.addListener((tab) => {
-  void hypedditDownloads.onTabCreated(tab);
-  droploudDownloads.onTabCreated(tab);
-  gaterushDownloads.onTabCreated(tab);
+  gateDownloads.onTabCreated(tab);
 });
 
 browser.webRequest.onBeforeRequest.addListener(
-  (details) => hypedditDownloads.onSpotifyCallback(details),
-  { urls: ["https://hypeddit.com/spotify_callback*", "https://www.hypeddit.com/spotify_callback*"], types: ["main_frame"] }
+  (details) => gateDownloads.onSpotifyCallback(details),
+  { urls: ["https://hypeddit.com/spotify_callback*", "https://www.hypeddit.com/spotify_callback*", "http://hypeddit.com/spotify_callback*", "http://www.hypeddit.com/spotify_callback*"], types: ["main_frame"] }
 );
 
 browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-  hypedditDownloads.onTabUpdated(tabId, changeInfo, tab);
-  droploudDownloads.onTabUpdated(tabId, changeInfo, tab);
-  gaterushDownloads.onTabUpdated(tabId, changeInfo, tab);
+  gateDownloads.onTabUpdated(tabId, changeInfo, tab);
 });
 
 function isBandcampReleaseUrl(value) {
   try {
     const url = new URL(value);
-    return url.protocol === "https:"
+    return /^(?:https?:)$/.test(url.protocol)
       && /^[^.]+\.bandcamp\.com$/i.test(url.hostname)
       && /^\/(track|album)\/[^/]+\/?$/i.test(url.pathname);
   } catch (_) {
@@ -112,7 +106,7 @@ function isBandcampReleaseUrl(value) {
 function isBandcampPageUrl(value) {
   try {
     const url = new URL(value);
-    return url.hostname === "bandcamp.com" || url.hostname.endsWith(".bandcamp.com");
+    return /^(?:https?:)$/.test(url.protocol) && (url.hostname === "bandcamp.com" || url.hostname.endsWith(".bandcamp.com"));
   } catch (_) {
     return false;
   }
@@ -406,9 +400,7 @@ browser.tabs.onRemoved.addListener((tabId) => {
 });
 
 browser.tabs.onRemoved.addListener((tabId) => {
-  hypedditDownloads.onTabRemoved(tabId);
-  droploudDownloads.onTabRemoved(tabId);
-  gaterushDownloads.onTabRemoved(tabId);
+  gateDownloads.onTabRemoved(tabId);
 });
 
 browser.tabs.onRemoved.addListener((tabId) => {
@@ -422,9 +414,7 @@ browser.tabs.onRemoved.addListener((tabId) => {
 });
 
 browser.downloads.onCreated.addListener((download) => {
-  void hypedditDownloads.onDownloadCreated(download);
-  void droploudDownloads.onDownloadCreated(download);
-  void gaterushDownloads.onDownloadCreated(download);
+  gateDownloads.onDownloadCreated(download);
   for (const run of bandcampRunsByTabId.values()) {
     if (runMatchesDownload(run, download)) void finishBandcampDownload(run, download);
   }
@@ -435,9 +425,7 @@ browser.downloads.onCreated.addListener((download) => {
 });
 
 browser.downloads.onChanged.addListener((delta) => {
-  void hypedditDownloads.onDownloadChanged(delta);
-  void droploudDownloads.onDownloadChanged(delta);
-  void gaterushDownloads.onDownloadChanged(delta);
+  gateDownloads.onDownloadChanged(delta);
 });
 
 browser.webRequest.onBeforeSendHeaders.addListener(
@@ -569,12 +557,12 @@ browser.runtime.onMessage.addListener((message, sender) => {
   if (message?.type === "hydratePlaylistTracks") return hydratePlaylistTracks(message);
   if (message?.type === "startBandcampFreeDownload") return startBandcampFreeDownload(message);
   if (message?.type === "startSoundcloudDownload") return startSoundcloudDownload(message);
-  if (message?.type === "startHypedditDownload") return hypedditDownloads.start(message);
-  if (message?.type === "startDropboxDownload") return hypedditDownloads.startDropbox(message);
-  if (message?.type === "startGaterushDownload") return gaterushDownloads.start(message);
-  if (typeof message?.type === "string" && message.type.startsWith("gaterush") && message.type !== "gaterushDownloadProgress") return Promise.resolve(gaterushDownloads.onMessage(message, sender));
-  if (message?.type === "startDroploudDownload") return droploudDownloads.start(message);
-  if (typeof message?.type === "string" && message.type.startsWith("droploud") && message.type !== "droploudDownloadProgress") return Promise.resolve(droploudDownloads.onMessage(message, sender));
+  if (message?.type === "startHypedditDownload") return gateDownloads.start("hypeddit", message);
+  if (message?.type === "startDropboxDownload") return gateDownloads.start("dropbox", message);
+  if (message?.type === "startGaterushDownload") return gateDownloads.start("gaterush", message);
+  if (typeof message?.type === "string" && message.type.startsWith("gaterush") && message.type !== "gaterushDownloadProgress") return Promise.resolve(gateDownloads.onMessage("gaterush", message, sender));
+  if (message?.type === "startDroploudDownload") return gateDownloads.start("droploud", message);
+  if (typeof message?.type === "string" && message.type.startsWith("droploud") && message.type !== "droploudDownloadProgress") return Promise.resolve(gateDownloads.onMessage("droploud", message, sender));
   if (message?.type === "soundcloudRunnerResult") {
     const run = soundcloudRunsByTabId.get(sender.tab?.id);
     if (!run || run.finished || run.phase !== "waiting-for-download") return undefined;

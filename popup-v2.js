@@ -25,15 +25,15 @@ const downloadRunStates = new Map();
 const downloadButtonsByRunId = new Map();
 const { SETTINGS_KEY, DEFAULT_SETTINGS, normalizedSettings } = globalThis.ExtensionSettings;
 const BANDCAMP_ORIGINS = [
-  "https://bandcamp.com/*",
-  "https://*.bandcamp.com/*"
+  "https://bandcamp.com/*", "http://bandcamp.com/*",
+  "https://*.bandcamp.com/*", "http://*.bandcamp.com/*"
 ];
 const GATERUSH_ORIGINS = ["https://gaterush.me/*", "https://www.gaterush.me/*", "http://gaterush.me/*", "http://www.gaterush.me/*"];
-const DROPLOUD_ORIGINS = ["https://droploud.com/*"];
-const DROPBOX_ORIGINS = ["https://www.dropbox.com/*"];
+const DROPLOUD_ORIGINS = ["https://droploud.com/*", "http://droploud.com/*"];
+const DROPBOX_ORIGINS = ["https://www.dropbox.com/*", "http://www.dropbox.com/*"];
 const HYPEDDIT_ORIGINS = [
-  "https://hypeddit.com/*",
-  "https://www.hypeddit.com/*"
+  "https://hypeddit.com/*", "http://hypeddit.com/*",
+  "https://www.hypeddit.com/*", "http://www.hypeddit.com/*"
 ];
 
 function settingsFromForm() {

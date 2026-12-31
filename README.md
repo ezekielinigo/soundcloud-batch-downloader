@@ -45,3 +45,8 @@ Open **Settings** in the sidebar and save the name and email you want used for s
 - Add import/export playlist scan with download status
 - Add hierarchy for tracks with multiple links (Soundcloud direct > Hypeddit > Bandcamp > everything else)
 - Fix various bugs that occur when re-running the extension on other playlists
+## Gate automation architecture
+
+Gate requests share a FIFO queue, automation deadline, popup timer, and tab and download registries in `gate-run-lifecycle.js`. The queue is released when a browser download starts, when an adapter reaches another supported completion point, or when the run fails. Downloads continue to be tracked after the next gate begins.
+
+`gate-download-manager.js` routes browser events to the service adapters. Hypeddit/Dropbox and Droploud/Gaterush keep their own URL rules, popup matching, completion criteria, and cleanup behavior in their respective manager files. Page runners implement the gate controls; Droploud and Gaterush share the input and wait helpers in `gate-page-actions.js`. A new service should use the shared lifecycle through an adapter, define its own page and popup behavior, and specify when its run is complete.

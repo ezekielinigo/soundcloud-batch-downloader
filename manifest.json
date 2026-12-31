@@ -11,11 +11,17 @@
   ],
   "optional_host_permissions": [
     "https://bandcamp.com/*",
+    "http://bandcamp.com/*",
     "https://*.bandcamp.com/*",
+    "http://*.bandcamp.com/*",
     "https://hypeddit.com/*",
+    "http://hypeddit.com/*",
     "https://www.hypeddit.com/*",
+    "http://www.hypeddit.com/*",
     "https://www.dropbox.com/*",
+    "http://www.dropbox.com/*",
     "https://droploud.com/*",
+    "http://droploud.com/*",
     "https://gaterush.me/*",
     "http://gaterush.me/*",
     "http://www.gaterush.me/*",
@@ -25,7 +31,7 @@
     "default_title": "Open SoundCloud Playlist Report"
   },
   "background": {
-    "scripts": ["settings.js", "connected-accounts.js", "hypeddit-download-manager.js", "droploud-download-manager.js", "background-v2.js"]
+    "scripts": ["settings.js", "connected-accounts.js", "gate-run-lifecycle.js", "hypeddit-download-manager.js", "droploud-download-manager.js", "gate-download-manager.js", "background-v2.js"]
   },
   "sidebar_action": {
     "default_title": "Playlist report",

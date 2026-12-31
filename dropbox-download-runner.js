@@ -4,7 +4,7 @@
   function isSupportedPage() {
     try {
       const url = new URL(location.href);
-      return url.protocol === "https:" && url.hostname === "www.dropbox.com";
+      return /^(?:https?:)$/.test(url.protocol) && url.hostname === "www.dropbox.com";
     } catch (_) { return false; }
   }
 

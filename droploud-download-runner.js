@@ -1,13 +1,12 @@
 (() => {
   const STEP_TIMEOUT_MS = 30000;
   const POLL_MS = 200;
-  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const text = (element) => (element?.textContent || "").replace(/\s+/g, " ").trim();
+  const { sleep, text, setInput, waitUntil } = globalThis.GatePageActions;
 
   function supportedPage() {
     try {
       const url = new URL(location.href);
-      return url.protocol === "https:" && url.hostname === "droploud.com" && /^\/(?:track|gate)\/[^/]+\/?$/.test(url.pathname);
+      return /^(?:https?:)$/.test(url.protocol) && url.hostname === "droploud.com" && /^\/(?:track|gate)\/[^/]+\/?$/.test(url.pathname);
     } catch (_) { return false; }
   }
 
@@ -56,28 +55,10 @@
     return null;
   }
 
-  function setInput(input, value) {
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-    if (setter) setter.call(input, value);
-    else input.value = value;
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    input.dispatchEvent(new Event("change", { bubbles: true }));
-  }
-
   async function notify(type, fields = {}) {
     const result = await browser.runtime.sendMessage({ type, ...fields });
     if (!result?.ok) throw new Error(result?.error || "The Droploud background run is no longer available.");
     return result;
-  }
-
-  async function waitUntil(predicate, timeout, message) {
-    const deadline = Date.now() + timeout;
-    while (Date.now() < deadline) {
-      const value = predicate();
-      if (value) return value;
-      await sleep(POLL_MS);
-    }
-    throw new Error(message);
   }
 
   async function waitForAdvance(stage, kind) {

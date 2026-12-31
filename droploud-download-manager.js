@@ -2,7 +2,7 @@
   function isDroploudUrl(value) {
     try {
       const url = new URL(value);
-      return url.protocol === "https:" && url.hostname === "droploud.com" && /^\/(?:track|gate)\/[^/]+\/?$/.test(url.pathname);
+      return /^(?:https?:)$/.test(url.protocol) && url.hostname === "droploud.com" && /^\/(?:track|gate)\/[^/]+\/?$/.test(url.pathname);
     } catch (_) { return false; }
   }
 
@@ -27,10 +27,6 @@
     try { const url = new URL(value); return url.protocol === "https:" && pattern.test(url.hostname); } catch (_) { return false; }
   }
 
-  function filename(download) {
-    return (typeof download?.filename === "string" ? download.filename : "").split(/[\\/]/).pop() || "";
-  }
-
   function create(browser, options = {}) {
     const gaterush = options.service === "gaterush";
     const service = gaterush ? "Gaterush" : "Droploud";
@@ -40,11 +36,8 @@
     const deadlineTimeout = options.deadlineTimeoutMs ?? 30000;
     const pollMs = options.pollMs ?? 400;
     const claimMs = options.claimMs ?? 2000;
-    const queue = [];
-    const runsById = new Map();
-    const runsByTab = new Map();
-    const runsByDownload = new Map();
-    let active = null;
+    const lifecycle = (options.lifecycle || globalThis.GateRunLifecycle.create({ deadlineTimeoutMs: deadlineTimeout, popupOpenTimeoutMs: popupOpenTimeout })).adapter(prefix);
+    const pump = () => lifecycle.pump();
     let token = 0;
 
     async function progress(run, state, message = "") {
@@ -52,14 +45,14 @@
     }
 
     function release(run) {
-      if (active === run) active = null;
+      lifecycle.release(run);
     }
 
     function completePending(run, result) {
       const pending = run.pending;
       if (!pending || pending.settled) return;
       pending.settled = true;
-      clearTimeout(pending.openTimer);
+      lifecycle.clearPopupTimer(pending);
       pending.resolve(result);
     }
 
@@ -67,20 +60,18 @@
       const pending = run.pending;
       if (!Number.isInteger(pending?.tabId)) return;
       const tabId = pending.tabId;
-      runsByTab.delete(tabId);
+      lifecycle.removeTab(tabId);
       try { await browser.tabs.remove(tabId); } catch (_) { /* already closed */ }
     }
 
     async function fail(run, error) {
       if (!run || run.finished) return;
       run.finished = true;
-      clearTimeout(run.deadlineTimer);
-      const index = queue.indexOf(run);
-      if (index >= 0) queue.splice(index, 1);
-      runsById.delete(run.runId);
-      runsByTab.delete(run.rootTabId);
+      lifecycle.clearDeadline(run);
+      lifecycle.remove(run);
+      lifecycle.removeTab(run.rootTabId);
       completePending(run, { ok: false, error: String(error?.message || error) });
-      if (run.pending?.kind === "repost" && run.pending.acted) runsByTab.delete(run.pending.tabId);
+      if (run.pending?.kind === "repost" && run.pending.acted) lifecycle.removeTab(run.pending.tabId);
       else await removePopup(run);
       release(run);
       await progress(run, "failed", String(error?.message || error));
@@ -98,7 +89,7 @@
         const settings = await globalThis.ExtensionSettings.readSettings(browser);
         run.settings = settings;
         await progress(run, "processing", `Processing the ${service} gate…`);
-        await browser.scripting.executeScript({ target: { tabId: run.rootTabId }, files: ["settings.js", gaterush ? "gaterush-download-runner.js" : "droploud-download-runner.js"] });
+        await browser.scripting.executeScript({ target: { tabId: run.rootTabId }, files: ["settings.js", "gate-page-actions.js", gaterush ? "gaterush-download-runner.js" : "droploud-download-runner.js"] });
         const result = await browser.scripting.executeScript({
           target: { tabId: run.rootTabId },
           func: (settings, useGaterush) => (useGaterush ? globalThis.GaterushDownloadRunner : globalThis.DroploudDownloadRunner).run(settings),
@@ -115,18 +106,13 @@
       }
     }
 
-    async function pump() {
-      if (active || !queue.length) return;
-      const run = queue.shift();
-      active = run;
-      run.phase = "opening";
-      run.deadlineTimer = setTimeout(() => void fail(run, "Download automation timed out after 30 seconds."), deadlineTimeout);
+    async function open(run) {
       await progress(run, "opening", `Opening ${service} in a background tab…`);
       try {
         const tab = await browser.tabs.create({ url: run.url, active: false });
         if (run.finished) { await browser.tabs.remove(tab.id).catch(() => {}); return; }
         run.rootTabId = tab.id;
-        runsByTab.set(tab.id, run);
+        lifecycle.addTab(run, tab.id);
         try { await browser.tabs.update(tab.id, { muted: true }); } catch (_) { /* tab may have closed */ }
         const current = await browser.tabs.get(tab.id);
         if (current.status === "complete" && supportedUrl(current.url)) void invokeRunner(run);
@@ -137,17 +123,15 @@
       const runId = typeof message?.runId === "string" ? message.runId : "";
       if (!runId) throw new Error(`The ${service} download request is missing its report item.`);
       if (!supportedUrl(message?.url)) throw new Error(`The requested ${service} URL is not supported.`);
-      if (runsById.has(runId)) return { started: false, duplicate: true };
-      const run = { runId, url: message.url, rootTabId: null, pageUrls: new Set([message.url]), phase: "queued", finished: false, executing: false, pending: null, settings: {} };
-      runsById.set(runId, run);
-      queue.push(run);
+      const run = { runId, service, url: message.url, rootTabId: null, pageUrls: new Set([message.url]), phase: "queued", finished: false, executing: false, pending: null, settings: {} };
+      if (!lifecycle.register(run, { open, onTimeout: (expired) => fail(expired, "Download automation timed out after 30 seconds.") })) return { started: false, duplicate: true };
       await progress(run, "queued", `Queued for ${service} download.`);
       void pump();
-      return { started: true, queued: active !== run };
+      return { started: true, queued: !lifecycle.isActive(run) };
     }
 
     function onMessage(message, sender) {
-      const run = runsByTab.get(sender?.tab?.id);
+      const run = lifecycle.getTab(sender?.tab?.id);
       if (!run || run.finished) return { ok: false, error: `This ${service} run is no longer active.` };
       if (message.type === `${prefix}PopupActing`) {
         const pending = run.pending;
@@ -175,10 +159,10 @@
         const pending = { token: ++token, kind: message.kind, candidates: new Map(), tabId: null, acted: false, settled: false, handling: false };
         pending.promise = new Promise((resolve) => { pending.resolve = resolve; });
         run.pending = pending;
-        pending.openTimer = setTimeout(() => {
+        lifecycle.startPopupTimer(pending, () => {
           const popupService = pending.kind === "instagram" ? "Instagram" : "SoundCloud";
           void fail(run, `The ${popupService} window didn’t open. Your browser may have blocked a popup from ${service}.`);
-        }, popupOpenTimeout);
+        });
         if (message.kind === "connect") void progress(run, "processing", "Connecting SoundCloud; sign in in the popup if needed…");
         return { ok: true, token: pending.token };
       }
@@ -187,7 +171,7 @@
         if (!pending || pending.token !== message.token) return { ok: false, error: `The ${service} popup is no longer available.` };
         return pending.promise.then(async (result) => {
           if (!result.ok && run.pending === pending) {
-            if (pending.kind === "repost" && pending.acted) runsByTab.delete(pending.tabId);
+            if (pending.kind === "repost" && pending.acted) lifecycle.removeTab(pending.tabId);
             else await removePopup(run);
           }
           if (run.pending === pending) run.pending = null;
@@ -269,9 +253,9 @@
       if (run.pending !== pending || pending.settled || pending.tabId != null) return;
       if (pending.kind !== "instagram" && !isHost(tab.url, /^(?:[^.]+\.)*soundcloud\.com$/i)) return;
       if (pending.kind === "instagram" && !hasOpener && !isHost(tab.url, /^(?:www\.)?instagram\.com$/i)) return;
-      clearTimeout(pending.openTimer);
+      lifecycle.clearPopupTimer(pending);
       pending.tabId = tab.id;
-      runsByTab.set(tab.id, run);
+      lifecycle.addTab(run, tab.id);
       if (pending.kind === "instagram") {
         await removePopup(run);
         completePending(run, { ok: true });
@@ -281,28 +265,28 @@
     }
 
     function onTabCreated(tab) {
-      const run = active;
+      const run = lifecycle.active();
       if (!run?.pending || run.pending.settled || !Number.isInteger(tab?.id) || tab.id === run.rootTabId) return;
       run.pending.candidates.set(tab.id, { openerTabId: tab.openerTabId });
-      if (tab.openerTabId === run.rootTabId) clearTimeout(run.pending.openTimer);
+      if (tab.openerTabId === run.rootTabId) lifecycle.clearPopupTimer(run.pending);
       void considerPopup(run, tab);
     }
 
     function onTabUpdated(tabId, changeInfo, tab) {
-      const run = runsByTab.get(tabId);
+      const run = lifecycle.getTab(tabId);
       if (run && !run.finished && tabId === run.rootTabId) {
         if (supportedUrl(changeInfo.url || tab?.url)) run.pageUrls.add(changeInfo.url || tab.url);
         if (run.phase === "opening" && changeInfo.status === "complete") void invokeRunner(run);
       }
-      const current = active;
+      const current = lifecycle.active();
       if (current?.pending?.candidates.has(tabId)) void considerPopup(current, { ...tab, id: tabId, url: changeInfo.url || tab?.url });
       if (run?.pending?.tabId === tabId && !run.pending.handling && !run.pending.settled && run.pending.kind !== "instagram") void handleSoundcloudPopup(run, run.pending, tabId);
     }
 
     function onTabRemoved(tabId) {
-      const run = runsByTab.get(tabId);
+      const run = lifecycle.getTab(tabId);
       if (!run) return;
-      runsByTab.delete(tabId);
+      lifecycle.removeTab(tabId);
       if (tabId === run.rootTabId) {
         if (!run.finished && run.phase !== "downloading") void fail(run, "Download tab was closed prematurely.");
         return;
@@ -314,23 +298,20 @@
     }
 
     async function onDownloadCreated(download) {
-      const run = active;
+      const run = lifecycle.active();
       if (!run || run.finished || run.phase !== "waiting-for-download") return false;
       const matchesPage = [...run.pageUrls].some((url) => samePage(url, download.referrer) || samePage(url, download.url) || samePage(url, download.finalUrl));
       // Cross-origin downloads can expose only the page's origin as referrer.
       let matchesOrigin = false;
       try {
         const referrer = new URL(download.referrer);
-        matchesOrigin = (gaterush ? /^(?:https?:)$/.test(referrer.protocol) : referrer.protocol === "https:") && (gaterush ? /^(?:www\.)?gaterush\.me$/i.test(referrer.hostname) : referrer.hostname === "droploud.com")
+        matchesOrigin = /^(?:https?:)$/.test(referrer.protocol) && (gaterush ? /^(?:www\.)?gaterush\.me$/i.test(referrer.hostname) : referrer.hostname === "droploud.com")
           && referrer.pathname === "/" && !referrer.search;
       } catch (_) { /* no referrer */ }
       if (!matchesPage && !matchesOrigin) return false;
-      clearTimeout(run.deadlineTimer);
       run.phase = "downloading";
-      run.filename = filename(download);
-      run.downloadId = download.id;
-      runsByDownload.set(download.id, run);
-      runsByTab.delete(run.rootTabId);
+      lifecycle.addDownload(run, download);
+      lifecycle.removeTab(run.rootTabId);
       release(run);
       await progress(run, "downloading", run.filename || "Firefox is downloading the file…");
       if (run.settings.autoCloseTabs === true) {
@@ -345,19 +326,13 @@
     async function finishDownload(run, state, message) {
       if (run.finished) return;
       run.finished = true;
-      runsById.delete(run.runId);
-      runsByDownload.delete(run.downloadId);
+      lifecycle.remove(run);
+      lifecycle.removeDownload(run.downloadId);
       await progress(run, state, message);
     }
 
-    async function onDownloadChanged(delta) {
-      const run = runsByDownload.get(delta?.id);
-      if (!run || run.finished) return false;
-      if (delta.filename?.current) run.filename = filename({ filename: delta.filename.current });
-      if (delta.state?.current === "complete") await finishDownload(run, "finished", run.filename || "Download complete.");
-      else if (delta.state?.current === "interrupted" || delta.error?.current) await finishDownload(run, "failed", delta.error?.current || `The ${service} download was interrupted.`);
-      else return false;
-      return true;
+    function onDownloadChanged(delta) {
+      return lifecycle.onDownloadChanged(delta, finishDownload);
     }
 
     return Object.freeze({ start, onMessage, onTabCreated, onTabUpdated, onTabRemoved, onDownloadCreated, onDownloadChanged });

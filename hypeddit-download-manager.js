@@ -4,7 +4,7 @@
   function isHypedditUrl(value) {
     try {
       const url = new URL(value);
-      return url.protocol === "https:"
+      return /^(?:https?:)$/.test(url.protocol)
         && /^(?:www\.)?hypeddit\.com$/i.test(url.hostname)
         && /^\/[^/]+(?:\/[^/]+)?\/?$/.test(url.pathname);
     } catch (_) {
@@ -13,7 +13,7 @@
   }
 
   function isDropboxUrl(value) {
-    try { const url = new URL(value); return url.protocol === "https:" && url.hostname === "www.dropbox.com"; } catch (_) { return false; }
+    try { const url = new URL(value); return /^(?:https?:)$/.test(url.protocol) && url.hostname === "www.dropbox.com"; } catch (_) { return false; }
   }
 
   function comparableUrl(value) {
@@ -38,17 +38,9 @@
     } catch (_) { return ""; }
   }
 
-  function filenameOf(download) {
-    const value = typeof download?.filename === "string" ? download.filename : "";
-    return value.split(/[\\/]/).pop() || "";
-  }
-
-  function create(browser, { timeoutMs = DEFAULT_TIMEOUT_MS, popupOpenTimeoutMs = 5000 } = {}) {
-    const queue = [];
-    const runsByRunId = new Map();
-    const runsByTabId = new Map();
-    const runsByDownloadId = new Map();
-    let activeRun = null;
+  function create(browser, { timeoutMs = DEFAULT_TIMEOUT_MS, popupOpenTimeoutMs = 5000, lifecycle: sharedLifecycle } = {}) {
+    const lifecycle = (sharedLifecycle || globalThis.GateRunLifecycle.create({ deadlineTimeoutMs: timeoutMs, popupOpenTimeoutMs })).adapter("hypeddit");
+    const pump = () => lifecycle.pump();
 
     async function sendProgress(run, state, message = "") {
       try {
@@ -65,45 +57,36 @@
 
     async function ownTab(run, tab) {
       if (!Number.isInteger(tab?.id)) return;
-      run.tabIds.add(tab.id);
-      runsByTabId.set(tab.id, run);
+      lifecycle.addTab(run, tab.id);
       rememberPage(run, tab.url);
       try { await browser.tabs.update(tab.id, { muted: true }); } catch (_) { /* the tab may already have closed */ }
     }
 
     async function closeOwnedTabs(run) {
-      run.closing = true;
-      const ids = [...run.tabIds];
-      ids.forEach((tabId) => runsByTabId.delete(tabId));
-      run.tabIds.clear();
-      await Promise.all(ids.map((tabId) => browser.tabs.remove(tabId).catch(() => {})));
+      await lifecycle.closeOwnedTabs(browser, run);
     }
 
     function clearPopupTimer(run) {
-      clearTimeout(run.popupTimer);
-      run.popupTimer = null;
+      lifecycle.clearPopupTimer(run);
     }
 
     function waitForPopup(run, service) {
       clearPopupTimer(run);
-      run.popupTimer = setTimeout(() => {
+      lifecycle.startPopupTimer(run, () => {
         void fail(run, new Error(`The ${service} window didn’t open. Your browser may have blocked a popup from Hypeddit.`));
-      }, popupOpenTimeoutMs);
+      });
     }
 
     function releaseActive(run) {
-      if (activeRun === run) activeRun = null;
+      lifecycle.release(run);
     }
 
     async function fail(run, error) {
       if (!run || run.finished) return;
       run.finished = true;
-      clearTimeout(run.deadlineTimeout);
       clearPopupTimer(run);
       releaseActive(run);
-      const queuedIndex = queue.indexOf(run);
-      if (queuedIndex >= 0) queue.splice(queuedIndex, 1);
-      runsByRunId.delete(run.runId);
+      lifecycle.remove(run);
       await closeOwnedTabs(run);
       await sendProgress(run, "failed", error instanceof Error ? error.message : String(error));
       void pump();
@@ -121,8 +104,8 @@
     async function finishDownload(run, state, message) {
       if (!run || run.finished) return;
       run.finished = true;
-      runsByDownloadId.delete(run.downloadId);
-      runsByRunId.delete(run.runId);
+      lifecycle.removeDownload(run.downloadId);
+      lifecycle.remove(run);
       await sendProgress(run, state, message);
     }
 
@@ -213,12 +196,7 @@
       }
     }
 
-    async function pump() {
-      if (activeRun || queue.length === 0) return;
-      const run = queue.shift();
-      activeRun = run;
-      run.phase = "opening";
-      run.deadlineTimeout = setTimeout(() => void fail(run, new Error("Download automation timed out after 30 seconds.")), timeoutMs);
+    async function open(run) {
       await sendProgress(run, "opening", `Opening ${run.service} in a muted background tab…`);
       try {
         const tab = await browser.tabs.create({ url: run.url, active: false });
@@ -239,7 +217,6 @@
       const runId = typeof message?.runId === "string" ? message.runId : "";
       if (!runId) throw new Error(`The ${service} download request is missing its report item.`);
       if (!(service === "Dropbox" ? isDropboxUrl(message?.url) : isHypedditUrl(message?.url))) throw new Error(`The requested ${service} URL is not supported.`);
-      if (runsByRunId.has(runId)) return { started: false, duplicate: true };
       const run = {
         runId,
         service,
@@ -264,18 +241,17 @@
         instagramCandidates: new Set(),
         popupCandidates: new Set(),
         spotifyPopupSeen: false,
-        popupTimer: null,
         downloadId: null,
         filename: ""
       };
-      runsByRunId.set(runId, run);
-      queue.push(run);
+      if (!lifecycle.register(run, { open, onTimeout: (expired) => fail(expired, new Error("Download automation timed out after 30 seconds.")) })) return { started: false, duplicate: true };
       await sendProgress(run, "queued", `Queued for ${service} download.`);
       void pump();
-      return { started: true, queued: activeRun !== run };
+      return { started: true, queued: !lifecycle.isActive(run) };
     }
 
     async function onTabCreated(tab) {
+      const activeRun = lifecycle.active();
       if (activeRun && (activeRun.executing || activeRun.phase === "instagram-opening" || activeRun.phase === "spotify-verification") && Number.isInteger(tab?.id) && tab.id !== activeRun.rootTabId) {
         activeRun.instagramCandidates.add(tab.id);
         if (/^(?:[^.]+\.)*spotify\.com$/i.test(hostnameOf(tab.url))) {
@@ -284,7 +260,7 @@
         }
         if (activeRun.instagramUrl && instagramDestination(tab.url) === activeRun.instagramUrl) void closeInstagramPopup(activeRun, tab.id);
       }
-      const run = runsByTabId.get(tab?.openerTabId);
+      const run = lifecycle.getTab(tab?.openerTabId);
       if (!run || run.finished) return;
       if (tab.openerTabId === run.rootTabId && (run.executing || run.phase === "spotify-verification")) {
         run.popupCandidates.add(tab.id);
@@ -310,7 +286,7 @@
     }
 
     function onSpotifyCallback(details) {
-      const run = activeRun;
+      const run = lifecycle.active();
       if (!run || run.finished || !["waiting-for-download", "spotify-verification"].includes(run.phase)) return;
       if (!Number.isInteger(details.tabId) || details.tabId < 0 || details.tabId === run.rootTabId) return;
       try {
@@ -320,11 +296,11 @@
       run.spotifyPopupSeen = true;
       clearPopupTimer(run);
       run.spotifyPopupIds.add(details.tabId);
-      run.tabIds.add(details.tabId);
-      runsByTabId.set(details.tabId, run);
+      lifecycle.addTab(run, details.tabId);
     }
 
     function onTabUpdated(tabId, changeInfo, tab) {
+      const activeRun = lifecycle.active();
       const currentUrl = changeInfo?.url || tab?.url || "";
       if (activeRun?.instagramCandidates.has(tabId) && /^(?:[^.]+\.)*spotify\.com$/i.test(hostnameOf(currentUrl))) {
         activeRun.spotifyPopupSeen = true;
@@ -333,7 +309,7 @@
       if (activeRun?.instagramCandidates.has(tabId) && activeRun.instagramUrl && instagramDestination(currentUrl) === activeRun.instagramUrl) {
         void closeInstagramPopup(activeRun, tabId);
       }
-      const run = runsByTabId.get(tabId);
+      const run = lifecycle.getTab(tabId);
       if (!run || run.finished) return;
       if (tabId !== run.rootTabId && /^(?:www\.)?instagram\.com$/i.test(hostnameOf(currentUrl))) void closeInstagramPopup(run, tabId);
       if (tabId === run.rootTabId && run.phase === "waiting-for-download" && changeInfo?.url && /^https?:\/\//i.test(currentUrl) && comparableUrl(currentUrl) !== comparableUrl(run.url)) {
@@ -355,10 +331,9 @@
     }
 
     function onTabRemoved(tabId) {
-      const run = runsByTabId.get(tabId);
+      const run = lifecycle.getTab(tabId);
       if (!run) return;
-      runsByTabId.delete(tabId);
-      run.tabIds.delete(tabId);
+      lifecycle.removeTab(tabId);
       if (!run.closing && run.spotifyPopupIds.delete(tabId)) {
         run.spotifyPopupClosed = true;
         run.spotifyCompleted += 1;
@@ -375,26 +350,21 @@
     async function finishLink(run, url) {
       if (run.finished || run.phase !== "waiting-for-download") return;
       run.finished = true;
-      clearTimeout(run.deadlineTimeout);
       clearPopupTimer(run);
       releaseActive(run);
-      runsByRunId.delete(run.runId);
-      runsByTabId.delete(run.rootTabId);
-      run.tabIds.delete(run.rootTabId);
+      lifecycle.remove(run);
+      lifecycle.removeTab(run.rootTabId);
       await closeOwnedTabs(run);
       await sendProgress(run, "finished", url);
       void pump();
     }
 
     async function onDownloadCreated(download) {
-      const run = activeRun;
+      const run = lifecycle.active();
       if (!downloadMatches(run, download)) return false;
-      clearTimeout(run.deadlineTimeout);
       clearPopupTimer(run);
       run.phase = "downloading";
-      run.downloadId = download.id;
-      run.filename = filenameOf(download);
-      runsByDownloadId.set(download.id, run);
+      lifecycle.addDownload(run, download);
       releaseActive(run);
       await closeOwnedTabs(run);
       await sendProgress(run, "downloading", run.filename || "Firefox is downloading the file…");
@@ -404,19 +374,8 @@
       return true;
     }
 
-    async function onDownloadChanged(delta) {
-      const run = runsByDownloadId.get(delta?.id);
-      if (!run || run.finished) return false;
-      if (delta.filename?.current) run.filename = filenameOf({ filename: delta.filename.current });
-      if (delta.state?.current === "complete") {
-        await finishDownload(run, "finished", run.filename || "Download complete.");
-        return true;
-      }
-      if (delta.state?.current === "interrupted" || delta.error?.current) {
-        await finishDownload(run, "failed", delta.error?.current || `The ${run.service} download was interrupted.`);
-        return true;
-      }
-      return false;
+    function onDownloadChanged(delta) {
+      return lifecycle.onDownloadChanged(delta, finishDownload);
     }
 
     return Object.freeze({

@@ -57,6 +57,7 @@ test("fills details and comment, authorizes SoundCloud, skips Instagram, and sta
   } } };
   const context = { URL, document, browser, HTMLInputElement: Input, Event: class { constructor(type) { this.type = type; } }, location: { href: "https://gaterush.me/example" }, getComputedStyle: () => ({ visibility: "visible", display: "block" }), setTimeout, Date };
   vm.runInNewContext(source("settings.js"), context);
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "gate-page-actions.js"), "utf8"), context);
   vm.runInNewContext(source("gaterush-download-runner.js"), context);
   const result = await context.GaterushDownloadRunner.run({ gateName: " Alice ", gateEmail: " alice@example.test ", gateComment: " Nice! " });
   assert.equal(result.phase, "clicked");
